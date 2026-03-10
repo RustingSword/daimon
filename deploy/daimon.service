@@ -1,0 +1,24 @@
+[Unit]
+Description=Daimon Telegram Assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=daimon
+Group=daimon
+WorkingDirectory=/opt/daimon
+EnvironmentFile=-/etc/daimon/daimon.env
+ExecStart=/opt/daimon/.venv/bin/python -m daimon --config /etc/daimon/config.yaml
+Restart=on-failure
+RestartSec=5
+
+# Security hardening (adjust if needed)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/log/daimon /var/lib/daimon /etc/daimon
+
+[Install]
+WantedBy=multi-user.target

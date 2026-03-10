@@ -1,0 +1,1 @@
+"""Daimon Telegram assistant package."""

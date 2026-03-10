@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from daimon.agent.lite_agent import LiteAgent
+from daimon.agent.provider import AgentResult, ProgressCallback
+from daimon.agent.runtime import HookAction, HookContext, ProviderHook
+from daimon.agent.runtime.base import normalize_codex_like_event
+
+HookFactory = Callable[[], ProviderHook]
+
+
+class LiteRuntime:
+    def __init__(self, lite_agent: LiteAgent, hook_factories: list[HookFactory] | None = None) -> None:
+        self._lite_agent = lite_agent
+        self._hook_factories = list(hook_factories or [])
+
+    async def run(
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        progress_callback: ProgressCallback | None = None,
+        *,
+        force_tool: str | None = None,
+    ) -> AgentResult:
+        hooks = [factory() for factory in self._hook_factories]
+        hook_context = HookContext(
+            provider="lite",
+            current_prompt=prompt,
+            session_id=session_id,
+            attempt=0,
+        )
+
+        async def wrapped_progress(event: dict[str, Any]) -> None:
+            for normalized in normalize_codex_like_event("lite", event):
+                for hook in hooks:
+                    for action in hook.on_event(normalized, hook_context):
+                        await self._apply_hook_action(action, progress_callback)
+            if progress_callback:
+                await progress_callback(event)
+
+        return await self._lite_agent.run(
+            prompt=prompt,
+            session_id=session_id,
+            force_tool=force_tool,
+            progress_callback=wrapped_progress if progress_callback or hooks else None,
+        )
+
+    async def _apply_hook_action(
+        self,
+        action: HookAction,
+        progress_callback: ProgressCallback | None,
+    ) -> None:
+        if action.type != "emit_progress":
+            return
+        event = action.payload.get("event")
+        if progress_callback and isinstance(event, dict):
+            await progress_callback(event)

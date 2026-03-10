@@ -1,0 +1,100 @@
+telegram:
+  token: "YOUR_BOT_TOKEN"
+  media_dir: "~/.daimon/telegram_media"
+  bundle_wait_seconds: 10
+
+# Agent 配置（支持 codex、claude 或 lite）
+agent:
+  workspace_dir: "./workspace"
+  provider: "codex"  # "codex"、"claude" 或 "lite"
+
+  # Codex 配置
+  codex_exec_path: "codex"
+
+  # Claude Agent SDK 配置（仅当 provider 为 "claude" 时使用）
+  # claude_api_key: "ANTHROPIC_API_KEY"
+  # claude_base_url: "ANTHROPIC_BASE_URL"
+  # claude_model: "claude-sonnet-4-5-20250929"
+
+  # LiteAgent 配置（仅当 provider 为 "lite" 时使用）
+  # lite:
+  #   openai_api_key: "${OPENAI_API_KEY}"  # 从环境变量读取
+  #   openai_base_url: "https://api.openai.com/v1"
+  #   model: "gpt-4o-mini"
+  #   enable_codex_tool: true  # 允许 LiteAgent 调用 Codex
+  #   enable_claude_code_tool: false  # 允许 LiteAgent 调用 Claude Code
+  #   max_tokens: 4096
+  #   temperature: 0.7
+  #   timeout_seconds: 30
+  #   react_max_steps: 8
+  #   max_history_messages: 40
+  #   max_observation_chars: 6000
+
+  # 通用配置
+  timeout_seconds: 120
+  max_retries: 2
+  retry_backoff_seconds: 0.5
+
+openai:
+  base_url: "https://api.openai.com"
+  audio:
+    enabled: true
+    model: "whisper-1"
+    response_format: "json"
+    timeout_seconds: 30
+    max_retries: 2
+    retry_backoff_seconds: 0.5
+
+tts:
+  enabled: true
+  voice: "zh-CN-XiaoxiaoNeural"
+  rate: "+0%"
+  pitch: "+0Hz"
+  timeout_seconds: 30
+  max_retries: 1
+  retry_backoff_seconds: 0.5
+  # output_dir: "~/.daimon/telegram_media"
+
+storage:
+  db_path: "~/.daimon/daimon.db"
+  session_dir: "~/.daimon/sessions"
+
+memory:
+  enabled: true
+  workspace_dir: "./workspace"
+  db_path: "~/.daimon/memory.sqlite"
+  max_results: 6
+  chunk_chars: 1600
+  snippet_chars: 700
+  extra_paths: []
+
+logging:
+  level: "INFO"
+  file: "~/.daimon/daimon.log"  # 当天日志文件
+  max_bytes: 10485760  # 单日超过该大小会自动切分
+  backup_count: 5  # 保留最近 N 天日志
+
+output:
+  verbosity: "full"  # full: 工具+思考+状态; normal: 思考+状态+最终结果; compact: 仅状态+最终结果; result: 仅最终结果
+
+workers:
+  message_concurrency: 1
+  command_concurrency: 1
+  task_concurrency: 1
+
+triggers:
+  scheduler:
+    - name: "daily_summary"
+      cron: "0 9 * * *"
+      message: "每日提醒：记得规划今日安排。"
+      # provider: "claude"  # 可选：显式指定；不填时 schedule 默认使用 claude
+      # verbosity: "result"
+    # - name: "morning_brief"
+    #   cron: "0 8 * * *"
+    #   chat_id: "YOUR_CHAT_ID"
+    #   message: "请生成今日摘要并发送到 Telegram。"
+
+  webhook:
+    host: "0.0.0.0"
+    port: 8080
+    token: "CHANGE_ME"

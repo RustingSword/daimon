@@ -1,0 +1,27 @@
+# Runtime config
+.env
+config.yaml
+
+# Local runtime state
+workspace/
+.daimon.pid
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ruff_cache/
+
+# Logs
+*.log
+
+# Local artifacts
+.claude/
+.worktrees/
+.mcp.json
+
+# OS temp files
+.DS_Store
