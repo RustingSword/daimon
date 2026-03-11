@@ -17,7 +17,7 @@ from daimon.events import (
     TELEGRAM_MESSAGE_SENT,
     TRIGGER_FIRED,
 )
-from daimon.execution import ExecutionRequestFactory
+from daimon.execution import ExecutionRequestFactory, TaskRegistry
 from daimon.execution.ingress import ExecutionIngress
 from daimon.handlers.command_router import CommandRouter
 from daimon.handlers.message_sent import MessageSentHandler
@@ -66,6 +66,7 @@ class DaimonApp:
             self._memory,
             workspace_dir=config.agent.workspace_dir,
         )
+        self._task_registry = TaskRegistry()
         self._request_factory = ExecutionRequestFactory(self._storage)
         self._execution_runner = AgentExecutionRunner(
             self._agent,
@@ -73,6 +74,7 @@ class DaimonApp:
             self._prompt_builder,
             self._progress,
             self._messenger,
+            task_registry=self._task_registry,
         )
         self._execution_ingress = ExecutionIngress()
         self._execution_pipeline = ExecutionPipeline(
@@ -85,6 +87,7 @@ class DaimonApp:
             self._transcriber,
             self._execution_runner,
             self._request_factory,
+            task_registry=self._task_registry,
         )
         self._message_worker = QueueWorker(
             self._execution_pipeline.handle,
@@ -132,6 +135,7 @@ class DaimonApp:
             self._execution_runner,
             self._request_factory,
             enqueue_maintenance=self._maintenance_worker.enqueue,
+            task_registry=self._task_registry,
         )
         self._trigger_dispatcher = TriggerDispatcher(self._task_worker.enqueue)
         self._bundler = MessageBundler(

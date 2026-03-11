@@ -46,6 +46,7 @@ class CommandRouter:
         execution_runner: AgentExecutionRunner | None = None,
         execution_request_factory: ExecutionRequestFactory | None = None,
         enqueue_maintenance: EventEnqueuer | None = None,
+        task_registry=None,
     ) -> None:
         self._messenger = messenger
         self._storage = storage
@@ -59,6 +60,7 @@ class CommandRouter:
         self._request_factory = execution_request_factory or ExecutionRequestFactory(storage)
         self._enqueue_maintenance = enqueue_maintenance
         self._ingress = ExecutionIngress()
+        self._task_registry = task_registry
 
         self._handlers = {
             "start": self._cmd_start,
@@ -71,6 +73,9 @@ class CommandRouter:
             "resume": self._cmd_resume,
             "verbosity": self._cmd_verbosity,
             "tasks": self._cmd_tasks,
+            "cancel": self._cmd_cancel,
+            "stop": self._cmd_cancel,
+            "kill": self._cmd_kill,
         }
 
     async def handle(self, event: Event) -> None:
@@ -105,6 +110,11 @@ class CommandRouter:
                     "- `/resume <id>` - 恢复历史会话（不带 id 会列出最近会话）",
                     "- `/verbosity <full|normal|compact|result|reset>` - 控制输出详细程度",
                     "- `/tasks` - 查看任务队列与正在处理的任务",
+                    "",
+                    "**任务干预**",
+                    "- `/cancel` 或 `/stop` - 优雅地取消当前任务",
+                    "- `/kill` - 强制停止当前任务",
+                    "- 发送任意消息 - 实时引导任务方向（仅 Claude/Lite 支持）",
                     "",
                     "提示：每条消息前会显示会话 id 和所用的 agent，如 `> Session [12*] | Claude`。",
                 ]
@@ -348,6 +358,72 @@ class CommandRouter:
             parse_mode="HTML",
             with_session_prefix=False,
         )
+
+    async def _cmd_cancel(self, chat_id: str, args: list[str]) -> None:
+        """优雅地取消当前任务"""
+        if not self._task_registry:
+            await self._messenger.send_markdown(
+                chat_id,
+                "任务干预功能未启用（task_registry 未初始化）。",
+            )
+            return
+
+        task = await self._task_registry.get_task_by_chat(chat_id)
+        if not task:
+            await self._messenger.send_markdown(
+                chat_id,
+                "当前没有正在运行的任务。",
+            )
+            return
+
+        from daimon.execution.task_registry import InterventionAction
+
+        success = await self._task_registry.send_intervention(
+            task.task_id,
+            action=InterventionAction.CANCEL,
+            response="任务已取消",
+        )
+
+        if success:
+            await self._messenger.send_markdown(
+                chat_id,
+                f"✅ 已发送取消请求到任务 `{task.task_id}`",
+            )
+        else:
+            await self._messenger.send_markdown(
+                chat_id,
+                f"❌ 取消任务失败：任务 `{task.task_id}` 未找到",
+            )
+
+    async def _cmd_kill(self, chat_id: str, args: list[str]) -> None:
+        """强制停止当前任务"""
+        if not self._task_registry:
+            await self._messenger.send_markdown(
+                chat_id,
+                "任务干预功能未启用（task_registry 未初始化）。",
+            )
+            return
+
+        task = await self._task_registry.get_task_by_chat(chat_id)
+        if not task:
+            await self._messenger.send_markdown(
+                chat_id,
+                "当前没有正在运行的任务。",
+            )
+            return
+
+        success = await self._task_registry.kill_task(task.task_id)
+
+        if success:
+            await self._messenger.send_markdown(
+                chat_id,
+                f"⚠️ 已强制停止任务 `{task.task_id}`",
+            )
+        else:
+            await self._messenger.send_markdown(
+                chat_id,
+                f"❌ 强制停止失败：任务 `{task.task_id}` 未找到或无法停止",
+            )
 
 
 def _parse_new_command_args(args: list[str]) -> tuple[str | None, str, str | None]:

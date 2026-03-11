@@ -49,6 +49,9 @@ COMMAND_SPECS = (
     ("resume", "恢复历史会话"),
     ("verbosity", "设置输出详细程度"),
     ("tasks", "查看任务队列"),
+    ("cancel", "取消当前任务"),
+    ("stop", "停止当前任务"),
+    ("kill", "强制停止当前任务"),
 )
 
 NATURAL_COMMAND_ALIASES = {

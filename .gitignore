@@ -25,3 +25,9 @@ __pycache__/
 
 # OS temp files
 .DS_Store
+
+docs/
+*.egg-info/
+
+AGENTS.md
+CLAUDE.md

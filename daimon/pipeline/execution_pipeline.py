@@ -30,10 +30,12 @@ class ExecutionPipeline:
         transcriber: TranscriptionService | None = None,
         execution_runner: AgentExecutionRunner | None = None,
         request_factory: ExecutionRequestFactory | None = None,
+        task_registry=None,
     ) -> None:
         self._verbosity = verbosity
         self._transcriber = transcriber
         self._request_factory = request_factory or ExecutionRequestFactory(storage)
+        self._task_registry = task_registry
         self._runner = execution_runner or AgentExecutionRunner(
             agent,
             storage,
@@ -56,6 +58,21 @@ class ExecutionPipeline:
         if self._transcriber and source == "message":
             text, attachments = await self._transcriber.process(text, attachments)
             if not text and not attachments:
+                return
+
+        # 检查是否有正在运行的任务，如果有则发送STEER
+        if self._task_registry and source == "message":
+            task = await self._task_registry.get_task_by_chat(str(chat_id))
+            if task and task.status == "running":
+                # 发送STEER干预
+                from daimon.execution.task_registry import InterventionAction
+
+                await self._task_registry.send_intervention(
+                    task.task_id,
+                    action=InterventionAction.STEER,
+                    message=text,
+                )
+                # 不创建新任务，直接返回
                 return
 
         await self._verbosity.ensure(str(chat_id))

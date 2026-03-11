@@ -172,99 +172,143 @@ class AgentExecutionRunner:
         prompt_builder: PromptBuilder,
         progress_handler: CodexProgressHandler,
         messenger: Messenger,
+        task_registry=None,
     ) -> None:
         self._agent = agent
         self._storage = storage
         self._prompt_builder = prompt_builder
         self._progress = progress_handler
         self._messenger = messenger
+        self._task_registry = task_registry
 
     async def execute(self, request: ExecutionRequest) -> bool:
         run_provider = await self._resolve_provider(request)
         if not run_provider:
             return False
 
-        include_agents_instructions = request.include_agents_instructions
-        if include_agents_instructions is None:
-            include_agents_instructions = request.session_thread_id is None and run_provider == "lite"
+        # 生成task_id并注册任务
+        import uuid
 
-        bridge = SessionProgressBridge(
-            storage=self._storage,
-            progress_handler=self._progress,
-            messenger=self._messenger,
-            chat_id=request.chat_id,
-            run_provider=run_provider,
-            request=request,
-        )
+        task_id = str(uuid.uuid4())
+        task = None
+        if self._task_registry:
+            session_id = str(request.response_session_id or "unknown")
+            task = await self._task_registry.register_task(
+                task_id=task_id,
+                chat_id=request.chat_id,
+                session_id=session_id,
+                provider=run_provider,
+                description=request.text[:100],
+            )
 
         try:
-            prompt = await self._prompt_builder.build(
-                request.text,
-                request.attachments,
-                include_agents_instructions=include_agents_instructions,
-            )
-            result = await self._agent.run(
-                prompt,
-                session_id=request.session_thread_id,
-                progress_callback=bridge.handle,
-                provider=run_provider,
-            )
-        except SessionCorruptedError as exc:
-            logger.warning("Corrupted session detected for chat_id={}: {}", request.chat_id, exc)
-            await self._messenger.send_markdown(
-                request.chat_id,
-                request.corrupted_session_message,
-                with_session_prefix=False,
-                session_id=request.response_session_id,
-                thread_id=request.response_thread_id,
-            )
-            return False
-        except CodexTimeoutError:
-            logger.warning("Agent execution timed out provider={} chat_id={}", run_provider, request.chat_id)
-            session_record = bridge.session_record
-            await self._messenger.send_markdown(
-                request.chat_id,
-                request.timeout_message,
-                with_session_prefix=bool(session_record),
-                session_id=session_record.session_id if session_record else request.response_session_id,
-                thread_id=session_record.thread_id if session_record else request.response_thread_id,
-            )
-            return False
-        except CodexProcessError as exc:
-            logger.exception("Agent execution failed provider={} chat_id={}", run_provider, request.chat_id)
-            session_record = bridge.session_record
-            await self._messenger.send_markdown(
-                request.chat_id,
-                f"{request.failure_message_prefix}{exc}",
-                with_session_prefix=bool(session_record),
-                session_id=session_record.session_id if session_record else request.response_session_id,
-                thread_id=session_record.thread_id if session_record else request.response_thread_id,
-            )
-            return False
+            include_agents_instructions = request.include_agents_instructions
+            if include_agents_instructions is None:
+                include_agents_instructions = request.session_thread_id is None and run_provider == "lite"
 
-        await bridge.finalize(result.thread_id)
-        session_id, thread_id = bridge.response_context()
+            bridge = SessionProgressBridge(
+                storage=self._storage,
+                progress_handler=self._progress,
+                messenger=self._messenger,
+                chat_id=request.chat_id,
+                run_provider=run_provider,
+                request=request,
+            )
 
-        if result.media:
-            await self._messenger.send_media(
+            # 创建hooks列表
+            hooks = []
+            if self._task_registry and task:
+                from daimon.agent.hooks import InterventionHook
+
+                intervention_hook = InterventionHook(
+                    task_id=task.task_id,
+                    task_registry=self._task_registry,
+                )
+                hooks.append(intervention_hook)
+
+            try:
+                prompt = await self._prompt_builder.build(
+                    request.text,
+                    request.attachments,
+                    include_agents_instructions=include_agents_instructions,
+                )
+                result = await self._agent.run(
+                    prompt,
+                    session_id=request.session_thread_id,
+                    progress_callback=bridge.handle,
+                    provider=run_provider,
+                    hooks=hooks,
+                )
+            except SessionCorruptedError as exc:
+                logger.warning("Corrupted session detected for chat_id={}: {}", request.chat_id, exc)
+                await self._messenger.send_markdown(
+                    request.chat_id,
+                    request.corrupted_session_message,
+                    with_session_prefix=False,
+                    session_id=request.response_session_id,
+                    thread_id=request.response_thread_id,
+                )
+                return False
+            except CodexTimeoutError:
+                logger.warning("Agent execution timed out provider={} chat_id={}", run_provider, request.chat_id)
+                session_record = bridge.session_record
+                await self._messenger.send_markdown(
+                    request.chat_id,
+                    request.timeout_message,
+                    with_session_prefix=bool(session_record),
+                    session_id=session_record.session_id if session_record else request.response_session_id,
+                    thread_id=session_record.thread_id if session_record else request.response_thread_id,
+                )
+                return False
+            except CodexProcessError as exc:
+                logger.exception("Agent execution failed provider={} chat_id={}", run_provider, request.chat_id)
+                session_record = bridge.session_record
+                await self._messenger.send_markdown(
+                    request.chat_id,
+                    f"{request.failure_message_prefix}{exc}",
+                    with_session_prefix=bool(session_record),
+                    session_id=session_record.session_id if session_record else request.response_session_id,
+                    thread_id=session_record.thread_id if session_record else request.response_thread_id,
+                )
+                return False
+            except Exception as exc:
+                # 检查是否是取消操作
+                if "任务已取消" in str(exc):
+                    await self._messenger.send_message(
+                        request.chat_id,
+                        "✅ 任务已取消",
+                        with_session_prefix=False,
+                    )
+                    return False
+                raise
+
+            await bridge.finalize(result.thread_id)
+            session_id, thread_id = bridge.response_context()
+
+            if result.media:
+                await self._messenger.send_media(
+                    request.chat_id,
+                    result.media,
+                    session_id=session_id,
+                    thread_id=thread_id,
+                )
+
+            response_text = result.response_text.strip() if result.response_text else "(无可用回复)"
+            await self._messenger.send_markdown(
                 request.chat_id,
-                result.media,
+                response_text,
+                with_session_prefix=request.with_session_prefix,
                 session_id=session_id,
                 thread_id=thread_id,
+                provider=run_provider,
+                tts_hint=bool(result.tts_text),
+                tts_text=result.tts_text,
             )
-
-        response_text = result.response_text.strip() if result.response_text else "(无可用回复)"
-        await self._messenger.send_markdown(
-            request.chat_id,
-            response_text,
-            with_session_prefix=request.with_session_prefix,
-            session_id=session_id,
-            thread_id=thread_id,
-            provider=run_provider,
-            tts_hint=bool(result.tts_text),
-            tts_text=result.tts_text,
-        )
-        return True
+            return True
+        finally:
+            # 注销任务
+            if self._task_registry and task:
+                await self._task_registry.unregister_task(task_id)
 
     async def _resolve_provider(self, request: ExecutionRequest) -> str | None:
         run_provider = self._agent.resolve_with_fallback(*request.provider_candidates)
