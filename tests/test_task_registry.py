@@ -27,11 +27,11 @@ async def test_register_and_get_task():
     assert task.status == "running"
 
     # Get by task_id
-    retrieved = registry.get_task("test-123")
+    retrieved = await registry.get_task("test-123")
     assert retrieved.task_id == "test-123"
 
     # Get by chat_id
-    retrieved_by_chat = registry.get_task_by_chat("chat-456")
+    retrieved_by_chat = await registry.get_task_by_chat("chat-456")
     assert retrieved_by_chat.task_id == "test-123"
 
 
@@ -49,8 +49,8 @@ async def test_unregister_task():
 
     await registry.unregister_task("test-123")
 
-    assert registry.get_task("test-123") is None
-    assert registry.get_task_by_chat("chat-456") is None
+    assert await registry.get_task("test-123") is None
+    assert await registry.get_task_by_chat("chat-456") is None
 
 
 @pytest.mark.asyncio
@@ -116,25 +116,24 @@ async def test_concurrent_access():
     """Test that concurrent operations are safe"""
     registry = TaskRegistry()
 
-    async def register_many():
+    async def register_many(start_id: int):
         tasks = []
         for i in range(10):
             task = await registry.register_task(
-                task_id=f"task-{i}",
-                chat_id=f"chat-{i}",
-                session_id=f"session-{i}",
+                task_id=f"task-{start_id + i}",
+                chat_id=f"chat-{start_id + i}",
+                session_id=f"session-{start_id + i}",
                 provider="lite",
-                description=f"Task {i}",
+                description=f"Task {start_id + i}",
             )
             tasks.append(task)
         return tasks
 
-    # Run concurrent registrations
+    # Run concurrent registrations with different ID ranges
     results = await asyncio.gather(
-        register_many(),
-        register_many(),
+        register_many(0),
+        register_many(10),
     )
 
     # Verify all tasks registered (should have 20 tasks total)
-    # But due to same IDs, only 10 should exist (last write wins)
-    assert len(registry._tasks) == 10
+    assert len(registry._tasks) == 20

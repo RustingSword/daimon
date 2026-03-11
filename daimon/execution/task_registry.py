@@ -73,13 +73,19 @@ class TaskRegistry:
             if task:
                 task.asyncio_task = asyncio_task
 
-    async def kill_task(self, task_id: str):
-        """Force terminate task"""
+    async def kill_task(self, task_id: str) -> bool:
+        """Force terminate task
+
+        Returns:
+            bool: True if task was killed, False if task not found
+        """
         async with self._lock:
             task = self._tasks.get(task_id)
             if task and task.asyncio_task:
                 task.asyncio_task.cancel()
                 task.status = "killed"
+                return True
+            return False
 
     async def unregister_task(self, task_id: str):
         """Unregister task"""
@@ -88,14 +94,16 @@ class TaskRegistry:
             if task:
                 self._chat_to_task.pop(task.chat_id, None)
 
-    def get_task(self, task_id: str) -> RunningTask | None:
-        """Get task (no lock, read-only)"""
-        return self._tasks.get(task_id)
+    async def get_task(self, task_id: str) -> RunningTask | None:
+        """Get task with lock protection"""
+        async with self._lock:
+            return self._tasks.get(task_id)
 
-    def get_task_by_chat(self, chat_id: str) -> RunningTask | None:
-        """Get task by chat_id (no lock, read-only)"""
-        task_id = self._chat_to_task.get(chat_id)
-        return self._tasks.get(task_id) if task_id else None
+    async def get_task_by_chat(self, chat_id: str) -> RunningTask | None:
+        """Get task by chat_id with lock protection"""
+        async with self._lock:
+            task_id = self._chat_to_task.get(chat_id)
+            return self._tasks.get(task_id) if task_id else None
 
     async def send_intervention(
         self,
@@ -103,9 +111,13 @@ class TaskRegistry:
         action: InterventionAction,
         message: str | None = None,
         response: str | None = None,
-    ):
-        """Send intervention message to task queue"""
-        task = self.get_task(task_id)
+    ) -> bool:
+        """Send intervention message to task queue
+
+        Returns:
+            bool: True if intervention was sent, False if task not found
+        """
+        task = await self.get_task(task_id)
         if task:
             intervention = InterventionResult(
                 action=action,
@@ -113,3 +125,5 @@ class TaskRegistry:
                 response=response,
             )
             await task.intervention_queue.put(intervention)
+            return True
+        return False
