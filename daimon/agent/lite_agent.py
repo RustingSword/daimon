@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from dataclasses import dataclass
@@ -63,64 +64,114 @@ class LiteAgent:
         progress_callback: ProgressCallback | None = None,
     ) -> AgentResult:
         """执行任务（支持 ReAct 多步推理和多轮会话）"""
+        from daimon.agent.runtime.lite import ResumeWithPrompt, RunFailed
+
         current_session_id = session_id or str(uuid4())
-        history = self._load_session_history(current_session_id)
-        user_message = self._extract_user_message_for_log(prompt)
-        mode = f"force:{force_tool}" if force_tool else "react"
-        if not self.is_lite_chat:
-            logger.info(
-                "LiteAgent: start mode={} session_id={} user_message={}",
-                mode,
-                current_session_id,
-                self._compact_for_log(user_message),
-            )
+        current_prompt = prompt
+        max_resumes = 5
 
-        if progress_callback:
-            await progress_callback({"type": "thread.started", "thread_id": current_session_id})
+        for resume_count in range(max_resumes):
+            try:
+                history = self._load_session_history(current_session_id)
+                user_message = self._extract_user_message_for_log(current_prompt)
+                mode = f"force:{force_tool}" if force_tool else "react"
+                if not self.is_lite_chat:
+                    logger.info(
+                        "LiteAgent: start mode={} session_id={} user_message={}",
+                        mode,
+                        current_session_id,
+                        self._compact_for_log(user_message),
+                    )
 
-        # 强制工具模式：保留原有行为，但仍写入会话上下文
-        if force_tool:
-            self._save_messages(current_session_id, [*history, {"role": "user", "content": prompt}])
-            result = await self._execute_forced_tool(force_tool, prompt, current_session_id, progress_callback)
-            self._save_messages(
-                current_session_id,
-                [
+                if progress_callback:
+                    await progress_callback({"type": "thread.started", "thread_id": current_session_id})
+
+                # 强制工具模式：保留原有行为，但仍写入会话上下文
+                if force_tool:
+                    self._save_messages(current_session_id, [*history, {"role": "user", "content": current_prompt}])
+                    result = await self._execute_forced_tool(force_tool, current_prompt, current_session_id, progress_callback)
+                    self._save_messages(
+                        current_session_id,
+                        [
+                            *history,
+                            {"role": "user", "content": current_prompt},
+                            {"role": "assistant", "content": result.response_text},
+                        ],
+                    )
+                    return result
+
+                messages: list[dict[str, Any]] = [
+                    {"role": "system", "content": self.system_prompt},
                     *history,
-                    {"role": "user", "content": prompt},
-                    {"role": "assistant", "content": result.response_text},
-                ],
-            )
-            return result
+                    {"role": "user", "content": current_prompt},
+                ]
+                messages = self._normalize_conversation(messages)
+                self._save_messages(current_session_id, messages)
 
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.system_prompt},
-            *history,
-            {"role": "user", "content": prompt},
-        ]
-        messages = self._normalize_conversation(messages)
-        self._save_messages(current_session_id, messages)
+                react_result = await self._run_react_loop(current_session_id, messages, progress_callback)
+                final_text = react_result.final_text.strip() or "(无可用回复)"
+                return AgentResult(
+                    session_id=current_session_id,
+                    response_text=final_text,
+                    events=[],
+                    media=list(react_result.media),
+                    tts_text=react_result.tts_text,
+                )
 
-        try:
-            react_result = await self._run_react_loop(current_session_id, messages, progress_callback)
-            final_text = react_result.final_text.strip() or "(无可用回复)"
-            return AgentResult(
-                session_id=current_session_id,
-                response_text=final_text,
-                events=[],
-                media=list(react_result.media),
-                tts_text=react_result.tts_text,
-            )
-        except SessionCorruptedError:
-            raise
-        except Exception as e:
-            logger.exception("LiteAgent execution failed")
-            return AgentResult(
-                session_id=current_session_id,
-                response_text=f"LiteAgent 执行失败: {str(e)}",
-                events=[],
-                media=[],
-                tts_text=None,
-            )
+            except ResumeWithPrompt as e:
+                # Resume with new prompt
+                if resume_count >= max_resumes - 1:
+                    return AgentResult(
+                        session_id=current_session_id,
+                        response_text=f"任务已达到最大干预次数限制（{max_resumes}次）",
+                        events=[],
+                        media=[],
+                        tts_text=None,
+                    )
+                current_prompt = e.prompt
+                continue
+
+            except RunFailed as e:
+                # Graceful failure
+                return AgentResult(
+                    session_id=current_session_id,
+                    response_text=e.text,
+                    events=[],
+                    media=[],
+                    tts_text=None,
+                )
+
+            except asyncio.CancelledError:
+                # Force killed
+                return AgentResult(
+                    session_id=current_session_id,
+                    response_text="任务已被强制终止",
+                    events=[],
+                    media=[],
+                    tts_text=None,
+                )
+
+            except SessionCorruptedError:
+                raise
+
+            except Exception as e:
+                logger.exception("LiteAgent execution failed")
+                return AgentResult(
+                    session_id=current_session_id,
+                    response_text=f"LiteAgent 执行失败: {str(e)}",
+                    events=[],
+                    media=[],
+                    tts_text=None,
+                )
+
+        # Should never reach here
+        return AgentResult(
+            session_id=current_session_id,
+            response_text="任务执行异常",
+            events=[],
+            media=[],
+            tts_text=None,
+        )
 
     async def _run_react_loop(
         self,

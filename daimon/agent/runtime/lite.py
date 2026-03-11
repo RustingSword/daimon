@@ -10,6 +10,22 @@ from daimon.agent.runtime.base import normalize_codex_like_event
 HookFactory = Callable[[], ProviderHook]
 
 
+class ResumeWithPrompt(Exception):
+    """Hook requests resume with new prompt"""
+
+    def __init__(self, prompt: str):
+        self.prompt = prompt
+        super().__init__(f"Resume with prompt: {prompt}")
+
+
+class RunFailed(Exception):
+    """Hook requests run failure"""
+
+    def __init__(self, text: str):
+        self.text = text
+        super().__init__(text)
+
+
 class LiteRuntime:
     def __init__(self, lite_agent: LiteAgent, hook_factories: list[HookFactory] | None = None) -> None:
         self._lite_agent = lite_agent
@@ -51,8 +67,15 @@ class LiteRuntime:
         action: HookAction,
         progress_callback: ProgressCallback | None,
     ) -> None:
-        if action.type != "emit_progress":
-            return
-        event = action.payload.get("event")
-        if progress_callback and isinstance(event, dict):
-            await progress_callback(event)
+        if action.type == "emit_progress":
+            event = action.payload.get("event")
+            if progress_callback and isinstance(event, dict):
+                await progress_callback(event)
+
+        elif action.type == "resume_with_prompt":
+            new_prompt = action.payload.get("prompt")
+            raise ResumeWithPrompt(new_prompt)
+
+        elif action.type == "fail_run":
+            error_text = action.payload.get("text")
+            raise RunFailed(error_text)
