@@ -1,11 +1,10 @@
 import asyncio
+
 import pytest
-from datetime import datetime
+
 from daimon.execution.task_registry import (
-    TaskRegistry,
     InterventionAction,
-    InterventionResult,
-    RunningTask,
+    TaskRegistry,
 )
 
 
@@ -130,7 +129,7 @@ async def test_concurrent_access():
         return tasks
 
     # Run concurrent registrations with different ID ranges
-    results = await asyncio.gather(
+    await asyncio.gather(
         register_many(0),
         register_many(10),
     )

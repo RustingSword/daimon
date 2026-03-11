@@ -1,17 +1,17 @@
-import asyncio
 import time
+
 import pytest
-from unittest.mock import Mock
+
 from daimon.agent.hooks.intervention import InterventionHook
 from daimon.agent.runtime import HookContext
 from daimon.agent.runtime.events import NormalizedProviderEvent
-from daimon.execution.task_registry import TaskRegistry, InterventionAction
+from daimon.execution.task_registry import InterventionAction, TaskRegistry
 
 
 @pytest.mark.asyncio
 async def test_hook_checks_queue_with_throttling():
     registry = TaskRegistry()
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",
@@ -42,7 +42,7 @@ async def test_hook_checks_queue_with_throttling():
 @pytest.mark.asyncio
 async def test_hook_returns_fail_run_for_cancel():
     registry = TaskRegistry()
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",
@@ -70,7 +70,7 @@ async def test_hook_returns_fail_run_for_cancel():
 @pytest.mark.asyncio
 async def test_hook_returns_resume_with_prompt_for_steer_lite():
     registry = TaskRegistry()
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",
@@ -99,7 +99,7 @@ async def test_hook_returns_resume_with_prompt_for_steer_lite():
 @pytest.mark.asyncio
 async def test_hook_returns_fail_run_for_steer_codex():
     registry = TaskRegistry()
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",

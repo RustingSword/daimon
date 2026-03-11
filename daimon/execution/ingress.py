@@ -8,19 +8,25 @@ from daimon.events import EXECUTION_REQUESTED
 
 
 class ExecutionIngress:
-    def from_telegram_payload(self, payload: dict[str, Any], *, created_at: datetime | None = None) -> Event:
+    def from_telegram_payload(
+        self, payload: dict[str, Any], *, created_at: datetime | None = None
+    ) -> Event:
         reply_to_message_id = payload.get("reply_to_message_id")
         return self.build_execution_requested(
             source="message",
             chat_id=payload.get("chat_id"),
             text=payload.get("text") or "",
             attachments=list(payload.get("attachments") or []),
-            reply_to_message_id=reply_to_message_id if isinstance(reply_to_message_id, int) else None,
+            reply_to_message_id=(
+                reply_to_message_id if isinstance(reply_to_message_id, int) else None
+            ),
             execution_mode="interactive",
             created_at=created_at,
         )
 
-    def from_trigger_payload(self, payload: dict[str, Any], *, created_at: datetime | None = None) -> Event:
+    def from_trigger_payload(
+        self, payload: dict[str, Any], *, created_at: datetime | None = None
+    ) -> Event:
         verbosity_override = payload.get("verbosity")
         if verbosity_override is None:
             verbosity_override = payload.get("verbosity_override")
@@ -35,7 +41,9 @@ class ExecutionIngress:
             created_at=created_at,
         )
 
-    def from_task_payload(self, payload: dict[str, Any], *, created_at: datetime | None = None) -> Event:
+    def from_task_payload(
+        self, payload: dict[str, Any], *, created_at: datetime | None = None
+    ) -> Event:
         return self.build_execution_requested(
             source="task",
             chat_id=payload.get("chat_id"),

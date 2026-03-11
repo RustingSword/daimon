@@ -5,7 +5,11 @@ from daimon.audio.transcriber import TranscriptionService
 from daimon.event_bus import Event
 from daimon.events import EXECUTION_REQUESTED
 from daimon.execution import ExecutionIntent, ExecutionRequestFactory
-from daimon.execution.profiles import INTERACTIVE_MESSAGE_PROFILE, QUEUED_TASK_PROFILE, TRIGGER_MESSAGE_PROFILE
+from daimon.execution.profiles import (
+    INTERACTIVE_MESSAGE_PROFILE,
+    QUEUED_TASK_PROFILE,
+    TRIGGER_MESSAGE_PROFILE,
+)
 from daimon.handlers.progress import CodexProgressHandler
 from daimon.messaging.messenger import Messenger
 from daimon.pipeline.execution import AgentExecutionRunner

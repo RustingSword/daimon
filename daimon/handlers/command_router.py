@@ -12,7 +12,12 @@ from loguru import logger
 from daimon.agent import AgentManager
 from daimon.event_bus import Event
 from daimon.events import MAINTENANCE_REQUESTED
-from daimon.execution import COMMAND_NEW_DIRECT_PROFILE, ExecutionIngress, ExecutionIntent, ExecutionRequestFactory
+from daimon.execution import (
+    COMMAND_NEW_DIRECT_PROFILE,
+    ExecutionIngress,
+    ExecutionIntent,
+    ExecutionRequestFactory,
+)
 from daimon.memory import MemoryManager
 from daimon.messaging.messenger import Messenger
 from daimon.pipeline.compact import execute_compact

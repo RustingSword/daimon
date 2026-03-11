@@ -31,7 +31,8 @@ class ToolParamLoopHook:
             tool_use_id = str(event.payload.get("tool_use_id") or "")
             tool_name = str(event.payload.get("name") or "工具")
             tool_input = event.payload.get("input")
-            self._tool_uses[tool_use_id] = (tool_name, tool_input if isinstance(tool_input, dict) else {})
+            tool_input_dict = tool_input if isinstance(tool_input, dict) else {}
+            self._tool_uses[tool_use_id] = (tool_name, tool_input_dict)
             return []
 
         if event.type != "tool_result":
@@ -46,7 +47,9 @@ class ToolParamLoopHook:
             self._recent_errors.clear()
             return []
 
-        self._recent_errors.append(_ToolErrorSample(tool_name=tool_name, missing_parameters=missing_parameters))
+        self._recent_errors.append(
+            _ToolErrorSample(tool_name=tool_name, missing_parameters=missing_parameters)
+        )
         if len(self._recent_errors) < self._threshold:
             return []
 
@@ -54,7 +57,8 @@ class ToolParamLoopHook:
         if context.attempt >= self._max_auto_recovery_attempts or not context.session_id:
             return [
                 HookAction.fail_run(
-                    "Claude 检测到连续工具参数错误并已自动中断当前进程，但自动恢复后仍未跳出循环。\n"
+                    "Claude 检测到连续工具参数错误并已自动中断当前进程，"
+                    "但自动恢复后仍未跳出循环。\n"
                     f"最近错误：{summary}"
                 )
             ]

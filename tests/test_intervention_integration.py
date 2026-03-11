@@ -1,7 +1,7 @@
-import asyncio
 import pytest
-from daimon.execution import TaskRegistry, MessageRouter
+
 from daimon.agent.hooks import InterventionHook
+from daimon.execution import MessageRouter, TaskRegistry
 
 
 @pytest.mark.asyncio
@@ -11,7 +11,7 @@ async def test_end_to_end_cancel_flow():
     router = MessageRouter(registry)
 
     # Register task
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",
@@ -53,7 +53,7 @@ async def test_end_to_end_steer_flow():
     router = MessageRouter(registry)
 
     # Register task
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",

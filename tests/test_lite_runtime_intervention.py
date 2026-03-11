@@ -1,6 +1,6 @@
 import asyncio
+
 import pytest
-from unittest.mock import AsyncMock, Mock
 
 from daimon.agent.runtime import HookAction
 
@@ -8,10 +8,10 @@ from daimon.agent.runtime import HookAction
 @pytest.mark.asyncio
 async def test_lite_runtime_raises_resume_with_prompt():
     """Test that LiteRuntime raises ResumeWithPrompt exception"""
-    from daimon.agent.runtime.lite import LiteRuntime, ResumeWithPrompt
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.config import LiteAgentConfig
+    from daimon.agent.runtime.lite import LiteRuntime, ResumeWithPrompt
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()
@@ -29,10 +29,10 @@ async def test_lite_runtime_raises_resume_with_prompt():
 @pytest.mark.asyncio
 async def test_lite_runtime_raises_run_failed():
     """Test that LiteRuntime raises RunFailed exception"""
-    from daimon.agent.runtime.lite import LiteRuntime, RunFailed
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.config import LiteAgentConfig
+    from daimon.agent.runtime.lite import LiteRuntime, RunFailed
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()
@@ -51,9 +51,9 @@ async def test_lite_runtime_raises_run_failed():
 async def test_lite_agent_handles_resume_with_prompt():
     """Test that LiteAgent can resume with new prompt"""
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.agent.runtime.lite import LiteRuntime, ResumeWithPrompt
-    from daimon.config import LiteAgentConfig
+    from daimon.agent.runtime.lite import ResumeWithPrompt
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()
@@ -61,7 +61,6 @@ async def test_lite_agent_handles_resume_with_prompt():
 
     # Mock the _run_react_loop to raise ResumeWithPrompt on first call, then succeed
     call_count = 0
-    original_run_react_loop = lite_agent._run_react_loop
 
     async def mock_run_react_loop(session_id, messages, progress_callback):
         nonlocal call_count
@@ -83,9 +82,9 @@ async def test_lite_agent_handles_resume_with_prompt():
 async def test_lite_agent_handles_run_failed():
     """Test that LiteAgent handles RunFailed exception"""
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.agent.runtime.lite import LiteRuntime, RunFailed
-    from daimon.config import LiteAgentConfig
+    from daimon.agent.runtime.lite import RunFailed
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()
@@ -105,8 +104,8 @@ async def test_lite_agent_handles_run_failed():
 async def test_lite_agent_handles_cancelled_error():
     """Test that LiteAgent handles asyncio.CancelledError"""
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.config import LiteAgentConfig
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()
@@ -127,8 +126,8 @@ async def test_lite_agent_max_resumes_limit():
     """Test that LiteAgent respects max_resumes limit"""
     from daimon.agent.lite_agent import LiteAgent
     from daimon.agent.runtime.lite import ResumeWithPrompt
-    from daimon.config import LiteAgentConfig
     from daimon.agent.tools.registry import AgentToolRegistry
+    from daimon.config import LiteAgentConfig
 
     config = LiteAgentConfig(model="gpt-4", openai_api_key="test-key")
     tool_registry = AgentToolRegistry()

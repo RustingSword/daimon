@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from daimon.execution.task_registry import TaskRegistry, InterventionAction
+    from daimon.execution.task_registry import InterventionAction, TaskRegistry
 
 
 class MessageRouter:

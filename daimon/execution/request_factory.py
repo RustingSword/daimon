@@ -13,8 +13,14 @@ class ExecutionRequestFactory:
         message_session = None
         active_session = None
 
-        if profile.allow_reply_session and intent.reply_to_message_id is not None and not intent.force_new_session:
-            message_session = await self._storage.get_message_session(intent.chat_id, intent.reply_to_message_id)
+        if (
+            profile.allow_reply_session
+            and intent.reply_to_message_id is not None
+            and not intent.force_new_session
+        ):
+            message_session = await self._storage.get_message_session(
+                intent.chat_id, intent.reply_to_message_id
+            )
             if message_session and profile.activate_reply_session:
                 await self._storage.activate_session(intent.chat_id, message_session.session_id)
 

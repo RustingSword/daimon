@@ -1,0 +1,2 @@
+[console_scripts]
+daimon = daimon.__main__:main

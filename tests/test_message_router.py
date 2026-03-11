@@ -1,8 +1,9 @@
 import asyncio
 
 import pytest
+
 from daimon.execution.message_router import MessageRouter
-from daimon.execution.task_registry import TaskRegistry, InterventionAction
+from daimon.execution.task_registry import InterventionAction, TaskRegistry
 
 
 @pytest.mark.asyncio
@@ -54,7 +55,7 @@ async def test_route_kill_when_task_running():
     router = MessageRouter(registry)
 
     # Register a running task with asyncio task
-    task = await registry.register_task(
+    await registry.register_task(
         task_id="task-123",
         chat_id="chat-456",
         session_id="session-789",

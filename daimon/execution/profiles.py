@@ -52,7 +52,8 @@ COMMAND_NEW_DIRECT_PROFILE = ExecutionProfile(
     name="command_new_direct",
     reject_invalid_provider=True,
     invalid_provider_message=(
-        "后端无效，仅支持 `codex`、`claude` 或 `lite`。\n" "用法：`/new [-b codex|claude|lite] [任务]`"
+        "后端无效，仅支持 `codex`、`claude` 或 `lite`。\n"
+        "用法：`/new [-b codex|claude|lite] [任务]`"
     ),
     activate_on_start=True,
     activate_on_complete_policy="always",
