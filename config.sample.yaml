@@ -77,6 +77,13 @@ logging:
 output:
   verbosity: "full"  # full: 工具+思考+状态; normal: 思考+状态+最终结果; compact: 仅状态+最终结果; result: 仅最终结果
 
+intervention:
+  # Enable task intervention functionality
+  enabled: true
+
+  # Intervention check interval (seconds)
+  check_interval: 0.5
+
 workers:
   message_concurrency: 1
   command_concurrency: 1
