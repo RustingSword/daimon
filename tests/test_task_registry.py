@@ -27,7 +27,7 @@ async def test_register_and_get_task():
     assert task.status == "running"
 
     # Get by task_id
-    retrieved = await registry.get_task("test-123")
+    retrieved = registry.get_task("test-123")
     assert retrieved.task_id == "test-123"
 
     # Get by chat_id
@@ -49,7 +49,7 @@ async def test_unregister_task():
 
     await registry.unregister_task("test-123")
 
-    assert await registry.get_task("test-123") is None
+    assert registry.get_task("test-123") is None
     assert await registry.get_task_by_chat("chat-456") is None
 
 

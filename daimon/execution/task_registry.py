@@ -94,10 +94,9 @@ class TaskRegistry:
             if task:
                 self._chat_to_task.pop(task.chat_id, None)
 
-    async def get_task(self, task_id: str) -> RunningTask | None:
-        """Get task with lock protection"""
-        async with self._lock:
-            return self._tasks.get(task_id)
+    def get_task(self, task_id: str) -> RunningTask | None:
+        """Get task by ID (lock-free read, dict access is atomic in Python)"""
+        return self._tasks.get(task_id)
 
     async def get_task_by_chat(self, chat_id: str) -> RunningTask | None:
         """Get task by chat_id with lock protection"""
@@ -117,7 +116,7 @@ class TaskRegistry:
         Returns:
             bool: True if intervention was sent, False if task not found
         """
-        task = await self.get_task(task_id)
+        task = self.get_task(task_id)
         if task:
             intervention = InterventionResult(
                 action=action,

@@ -45,8 +45,7 @@ class InterventionHook(ProviderHook):
         self._last_check_time = current_time
 
         # Check intervention messages (non-blocking)
-        # Access _tasks directly since on_event is synchronous
-        task = self.task_registry._tasks.get(self.task_id)
+        task = self.task_registry.get_task(self.task_id)
         if not task:
             return []
 

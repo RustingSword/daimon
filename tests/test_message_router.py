@@ -43,7 +43,7 @@ async def test_route_cancel_when_task_running():
     assert task_id == "task-123"
 
     # Verify intervention was queued
-    task = await registry.get_task("task-123")
+    task = registry.get_task("task-123")
     intervention = await task.intervention_queue.get()
     assert intervention.action == InterventionAction.CANCEL
 
@@ -108,7 +108,7 @@ async def test_route_steer_for_lite():
     assert task_id == "task-123"
 
     # Verify steer intervention was queued
-    task = await registry.get_task("task-123")
+    task = registry.get_task("task-123")
     intervention = await task.intervention_queue.get()
     assert intervention.action == InterventionAction.STEER
     assert intervention.message == "Change to JavaScript"
@@ -138,6 +138,6 @@ async def test_route_steer_for_codex_triggers_restart():
     assert extra == "Only check README"
 
     # Verify cancel intervention was queued
-    task = await registry.get_task("task-123")
+    task = registry.get_task("task-123")
     intervention = await task.intervention_queue.get()
     assert intervention.action == InterventionAction.CANCEL
