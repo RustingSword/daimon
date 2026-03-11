@@ -9,6 +9,12 @@ from daimon.execution.profiles import (
     TRIGGER_MESSAGE_PROFILE,
 )
 from daimon.execution.request_factory import ExecutionRequestFactory
+from daimon.execution.task_registry import (
+    InterventionAction,
+    InterventionResult,
+    RunningTask,
+    TaskRegistry,
+)
 
 __all__ = [
     "COMMAND_NEW_DIRECT_PROFILE",
@@ -17,6 +23,10 @@ __all__ = [
     "ExecutionProfile",
     "ExecutionRequestFactory",
     "INTERACTIVE_MESSAGE_PROFILE",
+    "InterventionAction",
+    "InterventionResult",
     "QUEUED_TASK_PROFILE",
+    "RunningTask",
+    "TaskRegistry",
     "TRIGGER_MESSAGE_PROFILE",
 ]
