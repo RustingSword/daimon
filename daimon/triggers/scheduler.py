@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from loguru import logger
@@ -23,7 +24,11 @@ class SchedulerTrigger:
         logger.info("Scheduler started")
 
     async def stop(self) -> None:
-        self._scheduler.shutdown(wait=False)
+        try:
+            self._scheduler.shutdown(wait=False)
+        except SchedulerNotRunningError:
+            logger.debug("Scheduler stop requested but scheduler was not running")
+            return
         logger.info("Scheduler stopped")
 
     def schedule_jobs(self, jobs: list[SchedulerJobConfig]) -> None:

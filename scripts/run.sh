@@ -60,12 +60,14 @@ start() {
   fi
 
   echo "Starting Daimon..."
-  nohup env \
+  nohup setsid env \
     -u CLAUDE_CODE \
     -u CLAUDECODE \
     -u CLAUDE_AGENT_SDK_VERSION \
     -u CLAUDE_CODE_ENTRYPOINT \
-    "${PYTHON_BIN}" -m daimon --config "${CONFIG_PATH}" > /dev/null 2>&1 &
+    -u VIRTUAL_ENV \
+    PATH="${VENV_PATH}/bin:${PATH}" \
+    "${PYTHON_BIN}" -m daimon --config "${CONFIG_PATH}" > /dev/null 2>&1 < /dev/null &
   local pid=$!
   echo ${pid} > "${PID_FILE}"
 
