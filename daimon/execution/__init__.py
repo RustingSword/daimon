@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from daimon.execution.ingress import ExecutionIngress
 from daimon.execution.intent import ExecutionIntent, ExecutionProfile
+from daimon.execution.message_router import MessageRouter
 from daimon.execution.profiles import (
     COMMAND_NEW_DIRECT_PROFILE,
     INTERACTIVE_MESSAGE_PROFILE,
@@ -25,6 +26,7 @@ __all__ = [
     "INTERACTIVE_MESSAGE_PROFILE",
     "InterventionAction",
     "InterventionResult",
+    "MessageRouter",
     "QUEUED_TASK_PROFILE",
     "RunningTask",
     "TaskRegistry",
