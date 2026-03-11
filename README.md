@@ -74,6 +74,16 @@ python -m daimon --config config.yaml
 - 你可以放置 `MEMORY.md`，作为长期记忆文件入口。
 - 若启用 Lite / 音频转写，需要配置相应 API Key。
 
+## Task Intervention
+
+Daimon 支持实时任务干预，允许你：
+
+- **取消**任务（优雅停止）：`/cancel`、`/stop`、`取消`、`停止`
+- **强制终止**任务：`/kill`、`强制停止`
+- **转向**任务（执行中改变方向）：发送任何消息
+
+详见 [Intervention Guide](docs/INTERVENTION_GUIDE.md)。
+
 ## 文档
 
 - 部署：`docs/deploy.md`
