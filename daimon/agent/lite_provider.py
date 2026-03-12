@@ -101,6 +101,7 @@ class LiteAgentProvider(AgentProvider):
         prompt: str,
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        hooks: list | None = None,
     ) -> AgentResult:
         """执行任务（适配现有接口）"""
         # 检查是否有强制指定的工具（如 /codex 命令）
@@ -118,6 +119,7 @@ class LiteAgentProvider(AgentProvider):
             session_id=session_id,
             progress_callback=progress_callback,
             force_tool=force_tool,
+            hooks=hooks,
         )
 
     def _extract_force_tool(self, prompt: str) -> str | None:

@@ -41,7 +41,9 @@ class CodexProvider(AgentProvider):
         prompt: str,
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        hooks: list | None = None,
     ) -> AgentResult:
+        # CodexProvider 暂不支持 hooks，忽略该参数
         return await self._runtime.run(prompt, session_id=session_id, progress_callback=progress_callback)
 
     async def _run_once(

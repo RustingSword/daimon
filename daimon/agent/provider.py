@@ -33,6 +33,7 @@ class AgentProvider(ABC):
         prompt: str,
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        hooks: list[Any] | None = None,
     ) -> AgentResult:
         """
         执行 AI agent 并返回结果
@@ -41,6 +42,7 @@ class AgentProvider(ABC):
             prompt: 用户提示
             session_id: 会话 ID（用于恢复之前的会话）
             progress_callback: 进度回调函数
+            hooks: Hook 实例列表（可选）
 
         Returns:
             AgentResult: 执行结果

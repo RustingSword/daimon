@@ -39,8 +39,8 @@ class _FakeAgent:
                 return candidate
         return self.default_provider
 
-    async def run(self, prompt: str, session_id=None, progress_callback=None, provider=None):
-        del prompt
+    async def run(self, prompt: str, session_id=None, progress_callback=None, provider=None, hooks=None):
+        del prompt, hooks
         self.last_provider = provider
         self.last_session_id = session_id
         assert progress_callback is not None

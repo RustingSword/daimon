@@ -31,7 +31,9 @@ class ClaudeAgentProvider(AgentProvider):
         prompt: str,
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        hooks: list | None = None,
     ) -> AgentResult:
+        # ClaudeProvider 暂不支持 hooks，忽略该参数
         return await self._runtime.run(prompt, session_id=session_id, progress_callback=progress_callback)
 
     def _extract_user_message_for_log(self, prompt: str) -> str:

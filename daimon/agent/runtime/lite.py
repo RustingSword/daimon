@@ -38,8 +38,12 @@ class LiteRuntime:
         progress_callback: ProgressCallback | None = None,
         *,
         force_tool: str | None = None,
+        hooks: list | None = None,
     ) -> AgentResult:
-        hooks = [factory() for factory in self._hook_factories]
+        # 合并内部 hook_factories 生成的 hooks 和外部传入的 hooks
+        internal_hooks = [factory() for factory in self._hook_factories]
+        external_hooks = list(hooks or [])
+        hooks = internal_hooks + external_hooks
         hook_context = HookContext(
             provider="lite",
             current_prompt=prompt,

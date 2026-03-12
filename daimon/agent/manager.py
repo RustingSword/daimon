@@ -78,6 +78,7 @@ class AgentManager:
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
         provider: str | None = None,
+        hooks: list | None = None,
     ) -> AgentResult:
         """执行 AI agent 并返回结果"""
         selected_name = self.resolve_provider(provider)
@@ -88,4 +89,9 @@ class AgentManager:
             len(prompt),
         )
         selected = self._get_provider(selected_name)
-        return await selected.run(prompt, session_id=session_id, progress_callback=progress_callback)
+        return await selected.run(
+            prompt,
+            session_id=session_id,
+            progress_callback=progress_callback,
+            hooks=hooks,
+        )

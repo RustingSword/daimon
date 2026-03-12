@@ -134,8 +134,8 @@ class _FakeAgent:
                 continue
         return self.default_provider
 
-    async def run(self, prompt: str, session_id=None, progress_callback=None, provider=None):
-        del prompt, session_id, progress_callback
+    async def run(self, prompt: str, session_id=None, progress_callback=None, provider=None, hooks=None):
+        del prompt, session_id, progress_callback, hooks
         self.last_provider = provider
         return AgentResult(
             session_id=None,
