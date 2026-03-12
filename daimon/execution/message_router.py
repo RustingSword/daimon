@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 class MessageRouter:
     """Routes messages to new tasks or intervention queues"""
 
-    CANCEL_KEYWORDS = {"/cancel", "/stop", "取消", "停止", "cancel", "stop"}
+    CANCEL_KEYWORDS = {"/cancel"}
     KILL_KEYWORDS = {"/kill", "强制停止"}
 
     def __init__(self, task_registry: TaskRegistry):

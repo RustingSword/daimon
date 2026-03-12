@@ -50,6 +50,35 @@ async def test_route_cancel_when_task_running():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["/stop", "cancel", "stop", "取消", "停止"])
+async def test_route_cancel_aliases_no_longer_cancel(text: str):
+    registry = TaskRegistry()
+    router = MessageRouter(registry)
+
+    await registry.register_task(
+        task_id="task-123",
+        chat_id="chat-456",
+        session_id="session-789",
+        provider="lite",
+        description="Running task",
+    )
+
+    message_type, task_id, extra = await router.route_message(
+        chat_id="chat-456",
+        text=text,
+    )
+
+    assert message_type == "intervention"
+    assert task_id == "task-123"
+    assert extra is None
+
+    task = registry.get_task("task-123")
+    intervention = await task.intervention_queue.get()
+    assert intervention.action == InterventionAction.STEER
+    assert intervention.message == text
+
+
+@pytest.mark.asyncio
 async def test_route_kill_when_task_running():
     registry = TaskRegistry()
     router = MessageRouter(registry)

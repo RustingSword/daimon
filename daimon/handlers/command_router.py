@@ -74,7 +74,6 @@ class CommandRouter:
             "verbosity": self._cmd_verbosity,
             "tasks": self._cmd_tasks,
             "cancel": self._cmd_cancel,
-            "stop": self._cmd_cancel,
             "kill": self._cmd_kill,
         }
 
@@ -112,7 +111,7 @@ class CommandRouter:
                     "- `/tasks` - 查看任务队列与正在处理的任务",
                     "",
                     "**任务干预**",
-                    "- `/cancel` 或 `/stop` - 优雅地取消当前任务",
+                    "- `/cancel` - 优雅地取消当前任务",
                     "- `/kill` - 强制停止当前任务",
                     "- 发送任意消息 - 实时引导任务方向（仅 Claude/Lite 支持）",
                     "",

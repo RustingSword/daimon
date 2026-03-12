@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
+from daimon.event_bus import Event
 from daimon.events import EXECUTION_REQUESTED, MAINTENANCE_REQUESTED
 from daimon.handlers.command_router import CommandRouter
 from daimon.pipeline.execution import ExecutionRequest
@@ -70,6 +72,29 @@ class _FakeExecutionRunner:
 
 
 class CommandRouterExecutionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_handle_unknown_stop_command_reports_unknown(self) -> None:
+        messenger = _FakeMessenger()
+        router = CommandRouter(
+            messenger,
+            _FakeStorage(),
+            _FakeAgent(),
+            _FakeMemory(),
+            "/tmp/workspace",
+            None,
+            _FakeVerbosity(),
+        )
+
+        await router.handle(
+            Event(
+                type="TELEGRAM_COMMAND",
+                payload={"chat_id": "100", "command": "stop", "args": []},
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+        self.assertEqual(len(messenger.messages), 1)
+        self.assertEqual(messenger.messages[0][1], "未知命令: `stop`")
+
     async def test_cmd_new_without_queue_delegates_to_execution_runner(self) -> None:
         messenger = _FakeMessenger()
         storage = _FakeStorage()

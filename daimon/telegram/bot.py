@@ -50,9 +50,9 @@ COMMAND_SPECS = (
     ("verbosity", "设置输出详细程度"),
     ("tasks", "查看任务队列"),
     ("cancel", "取消当前任务"),
-    ("stop", "停止当前任务"),
     ("kill", "强制停止当前任务"),
 )
+KNOWN_COMMANDS = {name for name, _description in COMMAND_SPECS}
 
 NATURAL_COMMAND_ALIASES = {
     "重启": "restart",
@@ -147,6 +147,24 @@ class TelegramBot:
             "args": list(getattr(context, "args", []) or []),
             "raw_text": update.message.text if update.message else "",
             "message_id": update.message.message_id if update.message else None,
+        }
+        await self._event_bus.publish(TELEGRAM_COMMAND, payload)
+
+    async def _handle_unknown_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        del context
+        if not update.message:
+            return
+        raw_text = update.message.text or ""
+        command, args = _parse_command_text(raw_text)
+        if not command or command in KNOWN_COMMANDS:
+            return
+        payload = {
+            "chat_id": str(update.effective_chat.id) if update.effective_chat else "",
+            "user_id": str(update.effective_user.id) if update.effective_user else "",
+            "command": command,
+            "args": args,
+            "raw_text": raw_text,
+            "message_id": update.message.message_id,
         }
         await self._event_bus.publish(TELEGRAM_COMMAND, payload)
 
@@ -269,6 +287,7 @@ class TelegramBot:
         for command, _description in COMMAND_SPECS:
             handler = functools.partial(self._publish_command, command=command)
             app.add_handler(CommandHandler(command, handler))
+        app.add_handler(MessageHandler(filters.COMMAND, self._handle_unknown_command), group=1)
         media_filters = (
             filters.PHOTO
             | filters.Document.ALL
@@ -604,6 +623,19 @@ def _normalize_command_text(text: str) -> str:
     if not compact:
         return ""
     return TRAILING_PUNCTUATION_RE.sub("", compact)
+
+
+def _parse_command_text(text: str) -> tuple[str | None, list[str]]:
+    tokens = text.strip().split()
+    if not tokens:
+        return None, []
+    command_token = tokens[0]
+    if not command_token.startswith("/"):
+        return None, []
+    command = command_token[1:].split("@", 1)[0].strip().lower()
+    if not command:
+        return None, []
+    return command, tokens[1:]
 
 
 def _resolve_natural_command(text: str) -> tuple[str, list[str]] | None:
