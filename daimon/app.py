@@ -32,6 +32,7 @@ from daimon.pipeline.execution_pipeline import ExecutionPipeline
 from daimon.pipeline.maintenance_pipeline import MaintenancePipeline
 from daimon.pipeline.prompt_builder import PromptBuilder
 from daimon.storage import Storage
+from daimon.summarizer import SessionSummarizer
 from daimon.tasks import TaskStatusProvider
 from daimon.telegram import TelegramBot
 from daimon.triggers import TriggerManager
@@ -57,6 +58,11 @@ class DaimonApp:
         self._tts = TTSService(config.tts, config.telegram.media_dir)
         self._telegram = TelegramBot(config.telegram, self._event_bus)
         self._triggers = TriggerManager(self._event_bus, config.triggers)
+        self._summarizer = SessionSummarizer(
+            model=config.agent.lite.model,
+            api_key=os.getenv("LITE_AGENT_API_KEY"),
+            base_url=os.getenv("LITE_AGENT_BASE_URL"),
+        )
 
         self._messenger = Messenger(self._event_bus, self._storage, tts=self._tts)
         self._verbosity = VerbosityManager(self._storage, config.output.verbosity)
@@ -75,6 +81,7 @@ class DaimonApp:
             self._progress,
             self._messenger,
             task_registry=self._task_registry,
+            summarizer=self._summarizer,
         )
         self._execution_ingress = ExecutionIngress()
         self._execution_pipeline = ExecutionPipeline(

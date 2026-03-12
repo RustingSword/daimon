@@ -52,6 +52,7 @@ class SessionProgressBridge:
         chat_id: str,
         run_provider: str,
         request: ExecutionRequest,
+        summarizer=None,
     ) -> None:
         self._storage = storage
         self._progress = progress_handler
@@ -63,6 +64,7 @@ class SessionProgressBridge:
         self._response_session_id = request.response_session_id
         self._response_thread_id = request.response_thread_id
         self._start_notified = False
+        self._summarizer = summarizer
 
     @property
     def session_record(self):
@@ -125,6 +127,12 @@ class SessionProgressBridge:
         self._response_session_id = self._session_record.session_id
         self._response_thread_id = self._session_record.thread_id
         self._sync_runtime_payload()
+
+        # 异步生成摘要
+        if self._summarizer and self._request.text:
+            import asyncio
+            asyncio.create_task(self._generate_and_save_summary())
+
         if self._request.start_message_factory and not self._start_notified:
             self._start_notified = True
             text = self._request.start_message_factory(self._session_record, self._request.text, self._run_provider)
@@ -136,6 +144,25 @@ class SessionProgressBridge:
                     session_id=self._session_record.session_id,
                     thread_id=self._session_record.thread_id,
                 )
+
+    async def _generate_and_save_summary(self) -> None:
+        """异步生成并保存 session 摘要"""
+        try:
+            if not self._session_record or not self._summarizer:
+                return
+            summary = await self._summarizer.generate_summary(self._request.text)
+            if summary:
+                await self._storage.update_session_summary(
+                    self._session_record.session_id,
+                    summary,
+                )
+                logger.debug(
+                    "Session {} summary generated: {}",
+                    self._session_record.session_id,
+                    summary,
+                )
+        except Exception as exc:
+            logger.warning("Failed to generate session summary: {}", exc)
 
     async def _handle_thread_updated(self, old_thread_id: str | None, new_thread_id: str | None) -> None:
         if not old_thread_id or not new_thread_id:
@@ -173,6 +200,7 @@ class AgentExecutionRunner:
         progress_handler: CodexProgressHandler,
         messenger: Messenger,
         task_registry=None,
+        summarizer=None,
     ) -> None:
         self._agent = agent
         self._storage = storage
@@ -180,6 +208,7 @@ class AgentExecutionRunner:
         self._progress = progress_handler
         self._messenger = messenger
         self._task_registry = task_registry
+        self._summarizer = summarizer
 
     async def execute(self, request: ExecutionRequest) -> bool:
         run_provider = await self._resolve_provider(request)
@@ -213,6 +242,7 @@ class AgentExecutionRunner:
                 chat_id=request.chat_id,
                 run_provider=run_provider,
                 request=request,
+                summarizer=self._summarizer,
             )
 
             # 创建hooks列表
