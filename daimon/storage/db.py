@@ -19,6 +19,7 @@ class SessionRecord:
     provider: str
     created_at: datetime
     last_active: datetime
+    summary: str | None = None
 
 
 @dataclass(slots=True)
@@ -61,7 +62,8 @@ class Storage:
                 thread_id TEXT NOT NULL,
                 provider TEXT NOT NULL DEFAULT 'codex',
                 created_at TEXT NOT NULL,
-                last_active TEXT NOT NULL
+                last_active TEXT NOT NULL,
+                summary TEXT
             );
             """
         )
@@ -104,8 +106,8 @@ class Storage:
     async def get_session(self, chat_id: str) -> Optional[SessionRecord]:
         conn = self._require_conn()
         async with conn.execute(
-            "SELECT chat_id, session_id, thread_id, provider, created_at, last_active "
-            "FROM sessions WHERE chat_id = ?",
+            "SELECT s.chat_id, s.session_id, s.thread_id, s.provider, s.created_at, s.last_active, sh.summary "
+            "FROM sessions s LEFT JOIN session_history sh ON s.session_id = sh.id WHERE s.chat_id = ?",
             (chat_id,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -120,13 +122,14 @@ class Storage:
             provider=_normalize_provider(row[3], self._default_provider),
             created_at=_parse_ts(row[4]),
             last_active=_parse_ts(row[5]),
+            summary=row[6] if len(row) > 6 else None,
         )
 
     async def get_session_by_id(self, chat_id: str, session_id: int) -> Optional[SessionRecord]:
         conn = self._require_conn()
         async with conn.execute(
             """
-            SELECT id, chat_id, thread_id, provider, created_at, last_active
+            SELECT id, chat_id, thread_id, provider, created_at, last_active, summary
             FROM session_history
             WHERE chat_id = ? AND id = ?
             """,
@@ -142,13 +145,14 @@ class Storage:
             provider=_normalize_provider(row[3], self._default_provider),
             created_at=_parse_ts(row[4]),
             last_active=_parse_ts(row[5]),
+            summary=row[6] if len(row) > 6 else None,
         )
 
     async def list_sessions(self, chat_id: str, limit: int = 10) -> list[SessionRecord]:
         conn = self._require_conn()
         async with conn.execute(
             """
-            SELECT id, chat_id, thread_id, provider, created_at, last_active
+            SELECT id, chat_id, thread_id, provider, created_at, last_active, summary
             FROM session_history
             WHERE chat_id = ?
             ORDER BY id DESC
@@ -165,6 +169,7 @@ class Storage:
                 provider=_normalize_provider(row[3], self._default_provider),
                 created_at=_parse_ts(row[4]),
                 last_active=_parse_ts(row[5]),
+                summary=row[6] if len(row) > 6 else None,
             )
             for row in rows
         ]
@@ -173,7 +178,7 @@ class Storage:
         conn = self._require_conn()
         async with conn.execute(
             """
-            SELECT id, chat_id, thread_id, provider, created_at, last_active
+            SELECT id, chat_id, thread_id, provider, created_at, last_active, summary
             FROM session_history
             WHERE chat_id = ? AND thread_id = ?
             ORDER BY id DESC
@@ -191,6 +196,7 @@ class Storage:
             provider=_normalize_provider(row[3], self._default_provider),
             created_at=_parse_ts(row[4]),
             last_active=_parse_ts(row[5]),
+            summary=row[6] if len(row) > 6 else None,
         )
 
     async def activate_session(self, chat_id: str, session_id: int) -> Optional[SessionRecord]:
@@ -422,6 +428,15 @@ class Storage:
         path.write_text(summary)
         return str(path)
 
+    async def update_session_summary(self, session_id: int, summary: str) -> None:
+        """更新 session 的摘要"""
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE session_history SET summary = ? WHERE id = ?",
+            (summary, session_id),
+        )
+        await conn.commit()
+
     async def _ensure_session_schema(self) -> None:
         conn = self._require_conn()
         async with conn.execute("PRAGMA table_info(sessions);") as cursor:
@@ -437,6 +452,8 @@ class Storage:
         history_columns = {row[1] for row in rows}
         if "provider" not in history_columns:
             await conn.execute("ALTER TABLE session_history ADD COLUMN provider TEXT;")
+        if "summary" not in history_columns:
+            await conn.execute("ALTER TABLE session_history ADD COLUMN summary TEXT;")
 
         await conn.execute(
             "UPDATE sessions SET provider = ? WHERE provider IS NULL OR TRIM(provider) = ''",
