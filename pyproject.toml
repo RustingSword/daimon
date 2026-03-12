@@ -23,6 +23,7 @@ dependencies = [
   "claude-agent-sdk>=0.1.0",
   "openai>=1.0.0",
   "prompt-toolkit>=3.0.43",
+  "matplotlib>=3.10.8",
 ]
 
 [project.scripts]
