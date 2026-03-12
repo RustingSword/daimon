@@ -36,6 +36,7 @@ class InterventionHook(ProviderHook):
         context: HookContext,
     ) -> list[HookAction]:
         """Check intervention messages on each event"""
+        from loguru import logger
 
         # Throttle: avoid checking too frequently
         current_time = time.time()
@@ -54,6 +55,13 @@ class InterventionHook(ProviderHook):
 
             # Import here to avoid circular dependency
             from daimon.execution.task_registry import InterventionAction
+
+            logger.info(
+                "Intervention detected: task_id={} action={} event_type={}",
+                self.task_id,
+                intervention.action.value,
+                event.type,
+            )
 
             if intervention.action == InterventionAction.CANCEL:
                 # Graceful cancel

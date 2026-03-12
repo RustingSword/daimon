@@ -116,6 +116,8 @@ class TaskRegistry:
         Returns:
             bool: True if intervention was sent, False if task not found
         """
+        from loguru import logger
+
         task = self.get_task(task_id)
         if task:
             intervention = InterventionResult(
@@ -124,5 +126,12 @@ class TaskRegistry:
                 response=response,
             )
             await task.intervention_queue.put(intervention)
+            logger.info(
+                "Intervention sent: task_id={} action={} queue_size={}",
+                task_id,
+                action.value,
+                task.intervention_queue.qsize(),
+            )
             return True
+        logger.warning("Intervention failed: task_id={} not found", task_id)
         return False

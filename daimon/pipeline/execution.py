@@ -223,6 +223,7 @@ class AgentExecutionRunner:
                 intervention_hook = InterventionHook(
                     task_id=task.task_id,
                     task_registry=self._task_registry,
+                    check_interval=0.1,  # 100ms 检查间隔，更快响应取消请求
                 )
                 hooks.append(intervention_hook)
 
