@@ -11,9 +11,6 @@ The task intervention feature allows you to interact with running agent tasks in
 Stop the task gracefully, waiting for the current operation to complete:
 
 - `/cancel`
-- `/stop`
-- `取消`
-- `停止`
 
 ### Kill (Force Stop)
 
