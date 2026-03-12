@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 from contextlib import suppress
 from pathlib import Path
@@ -13,6 +14,7 @@ from daimon.agent.claude_adapter import ClaudeCodexEventAdapter
 from daimon.agent.claude_env import build_env_config
 from daimon.agent.provider import AgentResult, ProgressCallback
 from daimon.agent.runtime import HookAction, HookContext, ProviderHook
+from daimon.agent.runtime.process_utils import find_claude_process_by_session, kill_process
 from daimon.config import AgentConfig
 
 HookFactory = Callable[[], ProviderHook]
@@ -161,6 +163,21 @@ class ClaudeRuntime:
             resume_session = self._resolve_resume_session(target_session_id, require_file=False)
             if not resume_session:
                 break
+
+            # 在 auto resume 之前，先终止旧的 Claude 进程
+            old_pid = find_claude_process_by_session(resume_session, self._config.workspace_dir)
+            if old_pid:
+                logger.info(
+                    "ClaudeAgent: killing old Claude process before auto resume pid={} session_id={}",
+                    old_pid,
+                    resume_session,
+                )
+                kill_process(old_pid, force=True)
+                # 等待进程清理
+                await asyncio.sleep(0.5)
+            else:
+                logger.debug("ClaudeAgent: no old process found for session_id={}", resume_session)
+
             current_prompt = next_prompt
             logger.info(
                 "ClaudeAgent: auto resume after hook recovery session_id={} prompt={}",
