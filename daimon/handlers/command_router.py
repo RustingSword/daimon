@@ -237,7 +237,10 @@ class CommandRouter:
             for session in sessions:
                 ts = _format_local_time(session.last_active)
                 marker = "*" if active_id == session.session_id else ""
-                lines.append(f"- {session.session_id}{marker} [{session.provider}] (最后活动: {ts})")
+                summary_text = f" - {session.summary}" if session.summary else ""
+                lines.append(
+                    f"- {session.session_id}{marker} [{session.provider}] (最后活动: {ts}){summary_text}"
+                )
             await self._messenger.send_markdown(chat_id, "\n".join(lines))
             return
 
