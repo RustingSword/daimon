@@ -65,6 +65,8 @@ class SessionProgressBridge:
         self._response_thread_id = request.response_thread_id
         self._start_notified = False
         self._summarizer = summarizer
+        self._should_generate_summary = request.session_thread_id is None and request.response_session_id is None
+        self._summary_requested = False
 
     @property
     def session_record(self):
@@ -128,9 +130,11 @@ class SessionProgressBridge:
         self._response_thread_id = self._session_record.thread_id
         self._sync_runtime_payload()
 
-        # 异步生成摘要
-        if self._summarizer and self._request.text:
+        # 只在新会话的首条消息上生成一次摘要，避免续聊时重复覆盖。
+        if self._summarizer and self._request.text and self._should_generate_summary and not self._summary_requested:
             import asyncio
+
+            self._summary_requested = True
             asyncio.create_task(self._generate_and_save_summary())
 
         if self._request.start_message_factory and not self._start_notified:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -8,6 +9,7 @@ import pytest
 from daimon.agent.provider import AgentResult
 from daimon.event_bus import Event
 from daimon.events import EXECUTION_REQUESTED
+from daimon.pipeline.execution import AgentExecutionRunner
 from daimon.pipeline.execution_pipeline import ExecutionPipeline
 
 
@@ -19,10 +21,11 @@ class _SessionRecord:
 
 
 class _FakeAgent:
-    def __init__(self) -> None:
+    def __init__(self, *, thread_id: str = "thread-1") -> None:
         self.default_provider = "codex"
         self.last_provider: str | None = None
         self.last_session_id: str | None = None
+        self.thread_id = thread_id
 
     def resolve_provider(self, provider: str | None) -> str:
         value = (provider or self.default_provider).strip().lower()
@@ -44,7 +47,7 @@ class _FakeAgent:
         self.last_provider = provider
         self.last_session_id = session_id
         assert progress_callback is not None
-        await progress_callback({"type": "thread.started", "thread_id": "thread-1"})
+        await progress_callback({"type": "thread.started", "thread_id": self.thread_id})
         await progress_callback(
             {
                 "type": "item.completed",
@@ -52,7 +55,7 @@ class _FakeAgent:
             }
         )
         return AgentResult(
-            session_id="thread-1",
+            session_id=self.thread_id,
             response_text="最终结果",
             events=[],
             media=[],
@@ -63,6 +66,7 @@ class _FakeStorage:
     def __init__(self) -> None:
         self.records: dict[str, _SessionRecord] = {}
         self.active_session: _SessionRecord | None = None
+        self.updated_summaries: list[tuple[int, str]] = []
 
     async def get_message_session(self, chat_id: str, reply_to_message_id: int):
         del chat_id, reply_to_message_id
@@ -90,6 +94,9 @@ class _FakeStorage:
         updated = _SessionRecord(session_id=record.session_id, thread_id=new_thread_id, provider=record.provider)
         self.records[chat_id] = updated
         return updated
+
+    async def update_session_summary(self, session_id: int, summary: str) -> None:
+        self.updated_summaries.append((session_id, summary))
 
 
 class _FakePromptBuilder:
@@ -124,6 +131,16 @@ class _FakeProgressHandler:
     async def handle(self, chat_id: str, codex_event: dict, session_id=None, verbosity_override=None):
         del verbosity_override
         self.calls.append((chat_id, codex_event, session_id))
+
+
+class _FakeSummarizer:
+    def __init__(self, summary: str = "首条消息摘要") -> None:
+        self.summary = summary
+        self.prompts: list[str] = []
+
+    async def generate_summary(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.summary
 
 
 @pytest.mark.asyncio
@@ -250,3 +267,103 @@ async def test_execution_requested_background_task_forwards_progress() -> None:
     assert event.payload["session_id"] == 12
     assert event.payload["thread_id"] == "thread-1"
     assert any(text == "最终结果" for _chat_id, text, _kwargs in messenger.messages)
+
+
+@pytest.mark.asyncio
+async def test_session_summary_generated_only_for_new_session_first_message() -> None:
+    agent = _FakeAgent()
+    storage = _FakeStorage()
+    progress = _FakeProgressHandler()
+    messenger = _FakeMessenger()
+    verbosity = _FakeVerbosity()
+    summarizer = _FakeSummarizer()
+    runner = AgentExecutionRunner(
+        agent,
+        storage,
+        _FakePromptBuilder(),
+        progress,
+        messenger,
+        summarizer=summarizer,
+    )
+    pipeline = ExecutionPipeline(
+        agent,
+        storage,
+        _FakePromptBuilder(),
+        progress,
+        messenger,
+        verbosity,
+        execution_runner=runner,
+    )
+
+    await pipeline.handle(
+        Event(
+            type=EXECUTION_REQUESTED,
+            payload={
+                "source": "message",
+                "chat_id": "100",
+                "text": "帮我分析这份日报",
+                "attachments": [],
+                "requested_provider": None,
+                "reply_to_message_id": None,
+                "verbosity_override": None,
+                "force_new_session": False,
+                "execution_mode": "interactive",
+            },
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await asyncio.sleep(0)
+
+    assert summarizer.prompts == ["帮我分析这份日报"]
+    assert storage.updated_summaries == [(12, "首条消息摘要")]
+
+
+@pytest.mark.asyncio
+async def test_session_summary_not_generated_for_follow_up_message() -> None:
+    agent = _FakeAgent(thread_id="thread-old")
+    storage = _FakeStorage()
+    storage.active_session = _SessionRecord(session_id=7, thread_id="thread-old", provider="codex")
+    progress = _FakeProgressHandler()
+    messenger = _FakeMessenger()
+    verbosity = _FakeVerbosity()
+    summarizer = _FakeSummarizer()
+    runner = AgentExecutionRunner(
+        agent,
+        storage,
+        _FakePromptBuilder(),
+        progress,
+        messenger,
+        summarizer=summarizer,
+    )
+    pipeline = ExecutionPipeline(
+        agent,
+        storage,
+        _FakePromptBuilder(),
+        progress,
+        messenger,
+        verbosity,
+        execution_runner=runner,
+    )
+
+    await pipeline.handle(
+        Event(
+            type=EXECUTION_REQUESTED,
+            payload={
+                "source": "message",
+                "chat_id": "100",
+                "text": "继续展开第二部分",
+                "attachments": [],
+                "requested_provider": None,
+                "reply_to_message_id": None,
+                "verbosity_override": None,
+                "force_new_session": False,
+                "execution_mode": "interactive",
+            },
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await asyncio.sleep(0)
+
+    assert agent.last_session_id == "thread-old"
+    assert summarizer.prompts == []
+    assert storage.updated_summaries == []
