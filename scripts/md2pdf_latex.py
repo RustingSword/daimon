@@ -164,6 +164,9 @@ LATEX_HEADER = r"""
   leftmargin=1.8em
 }
 
+% 可断行的内联代码
+\usepackage{seqsplit}
+
 % 代码块 - 用 mdframed 重置 pandoc 的 Shaded 环境（兼容 verbatim）
 \usepackage{fvextra}
 \DefineVerbatimEnvironment{Highlighting}{Verbatim}{
@@ -193,13 +196,16 @@ LATEX_HEADER = r"""
   \end{mdframed}
 }
 
-% 内联代码样式（淡底色，不影响超链接）
+% 内联代码样式（可断行，避免长路径/命令顶出边界）
+\DeclareRobustCommand{\BreakableInlineCode}[1]{%
+  {\ttfamily\small\color{textcolor}\seqsplit{#1}}%
+}
 \let\oldtexttt\texttt
 \renewcommand{\texttt}[1]{%
   \ifmmode
     \oldtexttt{#1}%
   \else
-    \colorbox{inlinecodebg}{\strut\oldtexttt{\color{textcolor}#1}}%
+    \BreakableInlineCode{#1}%
   \fi
 }
 
@@ -228,7 +234,7 @@ LATEX_HEADER = r"""
     skipabove=10pt,
     skipbelow=10pt
   ]
-  \sffamily\fontsize{12.5}{17}\selectfont
+  \rmfamily\itshape\fontsize{13}{20}\selectfont\color{titlecolor!85!black}
 }{%
   \end{mdframed}
 }
