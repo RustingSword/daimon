@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
@@ -28,6 +29,7 @@ class ClaudeRuntime:
         self._config = config
         self._adapter = adapter
         self._hook_factories = list(hook_factories or [])
+        self._pool: dict[str, tuple[ClaudeSDKClient, float]] = {}
 
     async def run(
         self,
@@ -40,9 +42,9 @@ class ClaudeRuntime:
         result_text_parts: list[str] = []
         actual_session_id = session_id
         session_started = False
+        resume_session: str | None = None
+        reusable = True
 
-        env_config = build_env_config(self._config.workspace_dir)
-        cli_path = shutil.which("claude")
         logger.info(
             "ClaudeAgent: start session_id={} model={} prompt={}",
             session_id or "-",
@@ -50,25 +52,36 @@ class ClaudeRuntime:
             self._adapter.compact_for_log(self._adapter.extract_user_message_for_log(prompt)),
         )
 
-        resume_session = self._resolve_resume_session(session_id)
-        options = ClaudeAgentOptions(
-            cwd=str(Path(self._config.workspace_dir).expanduser()),
-            model=self._config.claude_model,
-            fallback_model=self._config.claude_fallback_model,
-            permission_mode="bypassPermissions",
-            env=env_config,
-            resume=resume_session,
-            cli_path=cli_path,
-            setting_sources=["user", "project"],
-        )
+        await self._pool_cleanup()
+        pooled_client = self._pool_take(session_id)
 
-        client = ClaudeSDKClient(options)
+        if pooled_client is not None:
+            client = pooled_client
+            session_started = True
+            logger.debug("ClaudeAgent: reusing pooled client session_id={}", session_id)
+        else:
+            env_config = build_env_config(self._config.workspace_dir)
+            cli_path = shutil.which("claude")
+            resume_session = self._resolve_resume_session(session_id)
+            options = ClaudeAgentOptions(
+                cwd=str(Path(self._config.workspace_dir).expanduser()),
+                model=self._config.claude_model,
+                fallback_model=self._config.claude_fallback_model,
+                permission_mode="bypassPermissions",
+                env=env_config,
+                resume=resume_session,
+                cli_path=cli_path,
+                setting_sources=["user", "project"],
+            )
+            client = ClaudeSDKClient(options)
         hooks = [factory() for factory in self._hook_factories]
         pending_turns = 1
         terminal_result_text: str | None = None
 
         try:
-            await client.connect(prompt)
+            if pooled_client is None:
+                await client.connect()
+            await client.query(prompt)
 
             if resume_session and not session_started:
                 actual_session_id = resume_session
@@ -135,6 +148,7 @@ class ClaudeRuntime:
                         break
 
                 if should_break:
+                    reusable = False
                     with suppress(Exception):
                         await client.interrupt()
                     break
@@ -164,6 +178,7 @@ class ClaudeRuntime:
                         break
 
         except Exception as error:
+            reusable = False
             logger.exception("Error in Claude Agent SDK")
             error_details = str(error)
             if hasattr(error, "__cause__") and error.__cause__:
@@ -171,7 +186,10 @@ class ClaudeRuntime:
             if hasattr(error, "stderr"):
                 error_details += f"\nStderr: {error.stderr}"
             result_text_parts.append(f"Claude Agent SDK Error: {error_details}")
-        finally:
+
+        if reusable and actual_session_id:
+            await self._pool_return(actual_session_id, client)
+        else:
             with suppress(Exception):
                 await client.disconnect()
 
@@ -196,6 +214,36 @@ class ClaudeRuntime:
         events.append(event)
         if progress_callback:
             await progress_callback(event)
+
+    # ---- client pool (LRU, max 2) ----
+
+    _POOL_MAX = 2
+    _POOL_IDLE_SECS = 600
+
+    def _pool_take(self, session_id: str | None) -> ClaudeSDKClient | None:
+        if not session_id or session_id not in self._pool:
+            return None
+        client, _ = self._pool.pop(session_id)
+        return client
+
+    async def _pool_return(self, session_id: str, client: ClaudeSDKClient) -> None:
+        while len(self._pool) >= self._POOL_MAX:
+            oldest_key = next(iter(self._pool))
+            evicted, _ = self._pool.pop(oldest_key)
+            logger.debug("ClaudeAgent: evicting pooled client session_id={}", oldest_key)
+            with suppress(Exception):
+                await evicted.disconnect()
+        self._pool[session_id] = (client, time.monotonic())
+        logger.debug("ClaudeAgent: pooled client session_id={} pool_size={}", session_id, len(self._pool))
+
+    async def _pool_cleanup(self) -> None:
+        now = time.monotonic()
+        expired = [k for k, (_, ts) in self._pool.items() if now - ts > self._POOL_IDLE_SECS]
+        for key in expired:
+            client, _ = self._pool.pop(key)
+            logger.debug("ClaudeAgent: idle-evicting pooled client session_id={}", key)
+            with suppress(Exception):
+                await client.disconnect()
 
     def _resolve_resume_session(self, session_id: str | None, require_file: bool = True) -> str | None:
         if not session_id:

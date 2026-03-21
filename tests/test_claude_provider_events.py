@@ -199,7 +199,7 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.response_text, "最终答案")
             self.assertEqual(result.session_id, "session_123")
             self.assertTrue(fake_client.connected)
-            self.assertTrue(fake_client.disconnected)
+            self.assertFalse(fake_client.disconnected)  # pooled, not disconnected
             self.assertTrue(
                 any(
                     event.get("type") == "item.completed"
@@ -316,7 +316,7 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.session_id, "session_123")
             # Steer was injected via client.query(), not process restart
             self.assertTrue(fake_client.connected)
-            self.assertTrue(fake_client.disconnected)
+            self.assertFalse(fake_client.disconnected)  # pooled, not disconnected
             self.assertEqual(
                 sum(1 for event in progress_events if event.get("type") == "thread.started"),
                 1,
