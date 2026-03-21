@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import shutil
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
 
-from claude_agent_sdk import ClaudeAgentOptions, query
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from claude_agent_sdk.types import AssistantMessage, ResultMessage
 from loguru import logger
 
@@ -14,7 +13,6 @@ from daimon.agent.claude_adapter import ClaudeCodexEventAdapter
 from daimon.agent.claude_env import build_env_config
 from daimon.agent.provider import AgentResult, ProgressCallback
 from daimon.agent.runtime import HookAction, HookContext, ProviderHook
-from daimon.agent.runtime.process_utils import find_claude_process_by_session, kill_process
 from daimon.config import AgentConfig
 
 HookFactory = Callable[[], ProviderHook]
@@ -42,31 +40,35 @@ class ClaudeRuntime:
         result_text_parts: list[str] = []
         actual_session_id = session_id
         session_started = False
-        recovery_attempt = 0
 
         env_config = build_env_config(self._config.workspace_dir)
         cli_path = shutil.which("claude")
         logger.info(
-            "ClaudeAgent: start session_id={} prompt={}",
+            "ClaudeAgent: start session_id={} model={} prompt={}",
             session_id or "-",
+            self._config.claude_model,
             self._adapter.compact_for_log(self._adapter.extract_user_message_for_log(prompt)),
         )
 
         resume_session = self._resolve_resume_session(session_id)
-        current_prompt = prompt
+        options = ClaudeAgentOptions(
+            cwd=str(Path(self._config.workspace_dir).expanduser()),
+            model=self._config.claude_model,
+            fallback_model=self._config.claude_fallback_model,
+            permission_mode="bypassPermissions",
+            env=env_config,
+            resume=resume_session,
+            cli_path=cli_path,
+            setting_sources=["user", "project"],
+        )
 
-        while True:
-            options = ClaudeAgentOptions(
-                cwd=str(Path(self._config.workspace_dir).expanduser()),
-                model=self._config.claude_model,
-                fallback_model=self._config.claude_fallback_model,
-                permission_mode="bypassPermissions",
-                env=env_config,
-                resume=resume_session,
-                cli_path=cli_path,
-                setting_sources=["user", "project"],
-                include_partial_messages=False,
-            )
+        client = ClaudeSDKClient(options)
+        hooks = [factory() for factory in self._hook_factories]
+        pending_turns = 1
+        terminal_result_text: str | None = None
+
+        try:
+            await client.connect(prompt)
 
             if resume_session and not session_started:
                 actual_session_id = resume_session
@@ -75,115 +77,106 @@ class ClaudeRuntime:
                 await self._emit_progress_event(events, progress_callback, session_start_event)
                 logger.debug("ClaudeAgent: resumed session_id={}", actual_session_id)
 
-            hooks = [factory() for factory in self._hook_factories]
-            stream = query(prompt=current_prompt, options=options)
-            interrupt_requested = False
-            next_prompt: str | None = None
-            terminal_result_text: str | None = None
+            hook_context = HookContext(
+                provider="claude",
+                current_prompt=prompt,
+                session_id=actual_session_id or resume_session,
+                attempt=0,
+            )
 
-            try:
-                async for message in stream:
-                    message_session_id = self._adapter.extract_session_id(message)
-                    if message_session_id and not session_started:
-                        actual_session_id = message_session_id
-                        session_started = True
-                        session_start_event = {"type": "thread.started", "thread_id": actual_session_id}
-                        await self._emit_progress_event(events, progress_callback, session_start_event)
-                        logger.info("ClaudeAgent: session started session_id={}", actual_session_id)
-                    elif message_session_id:
-                        actual_session_id = message_session_id
+            async for message in client.receive_messages():
+                message_session_id = self._adapter.extract_session_id(message)
+                if message_session_id and not session_started:
+                    actual_session_id = message_session_id
+                    session_started = True
+                    session_start_event = {"type": "thread.started", "thread_id": actual_session_id}
+                    await self._emit_progress_event(events, progress_callback, session_start_event)
+                    logger.info("ClaudeAgent: session started session_id={}", actual_session_id)
+                elif message_session_id:
+                    actual_session_id = message_session_id
 
-                    hook_context = HookContext(
-                        provider="claude",
-                        current_prompt=current_prompt,
-                        session_id=actual_session_id or resume_session,
-                        attempt=recovery_attempt,
-                    )
-                    for event in self._adapter.normalized_events(message):
-                        actions = []
-                        for hook in hooks:
-                            actions.extend(hook.on_event(event, hook_context))
-                        interrupt_requested, next_prompt, terminal_result_text = await self._apply_hook_actions(
-                            actions,
-                            events,
-                            progress_callback,
-                            interrupt_requested=interrupt_requested,
-                            next_prompt=next_prompt,
-                            terminal_result_text=terminal_result_text,
-                            result_text_parts=result_text_parts,
-                        )
-                        if interrupt_requested or terminal_result_text is not None:
+                hook_context = HookContext(
+                    provider="claude",
+                    current_prompt=prompt,
+                    session_id=actual_session_id or resume_session,
+                    attempt=0,
+                )
+
+                # Process hooks
+                should_break = False
+                for event in self._adapter.normalized_events(message):
+                    actions = []
+                    for hook in hooks:
+                        actions.extend(hook.on_event(event, hook_context))
+                    for action in actions:
+                        if action.type == "resume_with_prompt":
+                            steer_prompt = action.payload.get("prompt", "")
+                            if steer_prompt:
+                                logger.info(
+                                    "ClaudeAgent: injecting steer message session_id={} prompt={}",
+                                    actual_session_id,
+                                    self._adapter.compact_for_log(steer_prompt),
+                                )
+                                await client.query(steer_prompt)
+                                pending_turns += 1
+                        elif action.type == "fail_run":
+                            terminal_result_text = action.payload.get("text")
+                            should_break = True
                             break
-
-                    if interrupt_requested or terminal_result_text is not None:
+                        elif action.type == "emit_progress":
+                            evt = action.payload.get("event")
+                            if isinstance(evt, dict):
+                                await self._emit_progress_event(events, progress_callback, evt)
+                        elif action.type == "append_result_text":
+                            text = action.payload.get("text")
+                            if isinstance(text, str) and text:
+                                result_text_parts.append(text)
+                    if should_break:
                         break
 
-                    for codex_event in self._adapter.convert_to_codex_events(message):
-                        await self._emit_progress_event(events, progress_callback, codex_event)
-
-                    if isinstance(message, ResultMessage) and isinstance(message.result, str):
-                        result_text_parts.append(message.result)
-                    elif isinstance(message, AssistantMessage):
-                        assistant_text = self._adapter.assistant_text(message)
-                        if assistant_text:
-                            assistant_text_parts.append(assistant_text)
-                    else:
-                        message_dict = self._adapter.message_to_dict(message)
-                        if message_dict.get("type") == "text":
-                            text = message_dict.get("text", "")
-                            if text:
-                                assistant_text_parts.append(text)
-
-            except Exception as error:
-                logger.exception("Error in Claude Agent SDK")
-                error_details = str(error)
-                if hasattr(error, "__cause__") and error.__cause__:
-                    error_details += f"\nCause: {error.__cause__}"
-                if hasattr(error, "stderr"):
-                    error_details += f"\nStderr: {error.stderr}"
-                result_text_parts.append(f"Claude Agent SDK Error: {error_details}")
-                break
-            finally:
-                if (interrupt_requested or terminal_result_text is not None) and hasattr(stream, "aclose"):
+                if should_break:
                     with suppress(Exception):
-                        await stream.aclose()
+                        await client.interrupt()
+                    break
 
-            if terminal_result_text is not None:
-                result_text_parts.append(terminal_result_text)
-                break
+                # Emit codex events
+                for codex_event in self._adapter.convert_to_codex_events(message):
+                    await self._emit_progress_event(events, progress_callback, codex_event)
 
-            if not interrupt_requested:
-                break
+                # Collect text
+                if isinstance(message, ResultMessage) and isinstance(message.result, str):
+                    result_text_parts.append(message.result)
+                elif isinstance(message, AssistantMessage):
+                    assistant_text = self._adapter.assistant_text(message)
+                    if assistant_text:
+                        assistant_text_parts.append(assistant_text)
+                else:
+                    message_dict = self._adapter.message_to_dict(message)
+                    if message_dict.get("type") == "text":
+                        text = message_dict.get("text", "")
+                        if text:
+                            assistant_text_parts.append(text)
 
-            target_session_id = actual_session_id or resume_session
-            if not next_prompt or not target_session_id:
-                break
+                # Track turn completion
+                if isinstance(message, ResultMessage):
+                    pending_turns -= 1
+                    if pending_turns <= 0:
+                        break
 
-            recovery_attempt += 1
-            resume_session = self._resolve_resume_session(target_session_id, require_file=False)
-            if not resume_session:
-                break
+        except Exception as error:
+            logger.exception("Error in Claude Agent SDK")
+            error_details = str(error)
+            if hasattr(error, "__cause__") and error.__cause__:
+                error_details += f"\nCause: {error.__cause__}"
+            if hasattr(error, "stderr"):
+                error_details += f"\nStderr: {error.stderr}"
+            result_text_parts.append(f"Claude Agent SDK Error: {error_details}")
+        finally:
+            with suppress(Exception):
+                await client.disconnect()
 
-            # 在 auto resume 之前，先终止旧的 Claude 进程
-            old_pid = find_claude_process_by_session(resume_session, self._config.workspace_dir)
-            if old_pid:
-                logger.info(
-                    "ClaudeAgent: killing old Claude process before auto resume pid={} session_id={}",
-                    old_pid,
-                    resume_session,
-                )
-                kill_process(old_pid, force=True)
-                # 等待进程清理
-                await asyncio.sleep(0.5)
-            else:
-                logger.debug("ClaudeAgent: no old process found for session_id={}", resume_session)
-
-            current_prompt = next_prompt
-            logger.info(
-                "ClaudeAgent: auto resume after hook recovery session_id={} prompt={}",
-                resume_session,
-                self._adapter.compact_for_log(current_prompt),
-            )
+        if terminal_result_text is not None:
+            result_text_parts.append(terminal_result_text)
 
         response_text = "".join(result_text_parts).strip() or "".join(assistant_text_parts).strip()
         return AgentResult(
@@ -203,44 +196,6 @@ class ClaudeRuntime:
         events.append(event)
         if progress_callback:
             await progress_callback(event)
-
-    async def _apply_hook_actions(
-        self,
-        actions: list[HookAction],
-        events: list[dict[str, Any]],
-        progress_callback: ProgressCallback | None,
-        *,
-        interrupt_requested: bool,
-        next_prompt: str | None,
-        terminal_result_text: str | None,
-        result_text_parts: list[str],
-    ) -> tuple[bool, str | None, str | None]:
-        for action in actions:
-            if action.type == "emit_progress":
-                event = action.payload.get("event")
-                if isinstance(event, dict):
-                    await self._emit_progress_event(events, progress_callback, event)
-                continue
-            if action.type == "append_result_text":
-                text = action.payload.get("text")
-                if isinstance(text, str) and text:
-                    result_text_parts.append(text)
-                continue
-            if action.type == "resume_with_prompt":
-                prompt = action.payload.get("prompt")
-                if isinstance(prompt, str) and prompt:
-                    next_prompt = prompt
-                    interrupt_requested = True
-                continue
-            if action.type == "interrupt_current_run":
-                interrupt_requested = True
-                continue
-            if action.type == "fail_run":
-                text = action.payload.get("text")
-                if isinstance(text, str) and text:
-                    terminal_result_text = text
-                interrupt_requested = True
-        return interrupt_requested, next_prompt, terminal_result_text
 
     def _resolve_resume_session(self, session_id: str | None, require_file: bool = True) -> str | None:
         if not session_id:
