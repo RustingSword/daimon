@@ -164,9 +164,6 @@ LATEX_HEADER = r"""
   leftmargin=1.8em
 }
 
-% 可断行的内联代码
-\usepackage{seqsplit}
-
 % 代码块 - 用 mdframed 重置 pandoc 的 Shaded 环境（兼容 verbatim）
 \usepackage{fvextra}
 \DefineVerbatimEnvironment{Highlighting}{Verbatim}{
@@ -196,16 +193,13 @@ LATEX_HEADER = r"""
   \end{mdframed}
 }
 
-% 内联代码样式（可断行，避免长路径/命令顶出边界）
-\DeclareRobustCommand{\BreakableInlineCode}[1]{%
-  {\ttfamily\small\color{textcolor}\seqsplit{#1}}%
-}
+% 内联代码样式（零宽空格已在预处理中插入，此处仅设置字体）
 \let\oldtexttt\texttt
 \renewcommand{\texttt}[1]{%
   \ifmmode
     \oldtexttt{#1}%
   \else
-    \BreakableInlineCode{#1}%
+    {\ttfamily\small\color{textcolor}#1}%
   \fi
 }
 
@@ -352,6 +346,14 @@ def preprocess_markdown(content):
                 else:
                     processed_line += char
             line = processed_line
+
+            # 在 inline code 中插入零宽空格，使其可在 /._-::= 等处断行
+            def _insert_zwsp(m):
+                code = m.group(1)
+                # 在常见分隔符后插入零宽空格 U+200B
+                result = re.sub(r'([/._\-:=])', r'\1\u200b', code)
+                return f'`{result}`'
+            line = re.sub(r'`([^`]+)`', _insert_zwsp, line)
 
             # 后备方案：如果 Markdown 中仍使用 `` 和 ''，转换为 Unicode 引号
             line = line.replace("``", "\u201c").replace("''", "\u201d")
