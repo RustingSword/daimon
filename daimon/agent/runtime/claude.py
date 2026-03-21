@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import time
 from contextlib import suppress
@@ -30,6 +31,7 @@ class ClaudeRuntime:
         self._adapter = adapter
         self._hook_factories = list(hook_factories or [])
         self._pool: dict[str, tuple[ClaudeSDKClient, float]] = {}
+        self._cleanup_task: asyncio.Task[None] | None = None
 
     async def run(
         self,
@@ -235,6 +237,7 @@ class ClaudeRuntime:
                 await evicted.disconnect()
         self._pool[session_id] = (client, time.monotonic())
         logger.debug("ClaudeAgent: pooled client session_id={} pool_size={}", session_id, len(self._pool))
+        self._ensure_cleanup_task()
 
     async def _pool_cleanup(self) -> None:
         now = time.monotonic()
@@ -244,6 +247,16 @@ class ClaudeRuntime:
             logger.debug("ClaudeAgent: idle-evicting pooled client session_id={}", key)
             with suppress(Exception):
                 await client.disconnect()
+
+    def _ensure_cleanup_task(self) -> None:
+        if self._cleanup_task is None or self._cleanup_task.done():
+            self._cleanup_task = asyncio.create_task(self._pool_cleanup_loop())
+
+    async def _pool_cleanup_loop(self) -> None:
+        while self._pool:
+            await asyncio.sleep(60)
+            await self._pool_cleanup()
+        logger.debug("ClaudeAgent: pool empty, cleanup loop exiting")
 
     def _resolve_resume_session(self, session_id: str | None, require_file: bool = True) -> str | None:
         if not session_id:
