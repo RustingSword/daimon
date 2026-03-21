@@ -7,7 +7,7 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from loguru import logger
@@ -62,6 +62,7 @@ class LiteAgent:
         session_id: str | None = None,
         force_tool: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        get_pending_steers: Callable[[], list[str]] | None = None,
     ) -> AgentResult:
         """执行任务（支持 ReAct 多步推理和多轮会话）"""
         from daimon.agent.runtime.lite import ResumeWithPrompt, RunFailed
@@ -108,7 +109,10 @@ class LiteAgent:
                 messages = self._normalize_conversation(messages)
                 self._save_messages(current_session_id, messages)
 
-                react_result = await self._run_react_loop(current_session_id, messages, progress_callback)
+                react_result = await self._run_react_loop(
+                    current_session_id, messages, progress_callback,
+                    get_pending_steers=get_pending_steers,
+                )
                 final_text = react_result.final_text.strip() or "(无可用回复)"
                 return AgentResult(
                     session_id=current_session_id,
@@ -119,7 +123,7 @@ class LiteAgent:
                 )
 
             except ResumeWithPrompt as e:
-                # Resume with new prompt
+                # Legacy fallback: resume with new prompt
                 if resume_count >= max_resumes - 1:
                     return AgentResult(
                         session_id=current_session_id,
@@ -178,6 +182,8 @@ class LiteAgent:
         session_id: str,
         messages: list[dict[str, Any]],
         progress_callback: ProgressCallback | None,
+        *,
+        get_pending_steers: Callable[[], list[str]] | None = None,
     ) -> _ReactLoopResult:
         """执行 ReAct 循环：Thought -> Action -> Observation -> ... -> Answer"""
         max_steps = max(1, int(self.config.react_max_steps))
@@ -185,6 +191,12 @@ class LiteAgent:
         collected_tts_text: str | None = None
 
         for _ in range(max_steps):
+            # Inject pending steer messages before next LLM call
+            if get_pending_steers:
+                for steer_text in get_pending_steers():
+                    messages.append({"role": "user", "content": steer_text})
+                    self._save_messages(session_id, messages)
+
             # 不同 OpenAI 兼容提供商对 tool-calling 轮次要求更严格，调用前做一次会话修复。
             messages[:] = self._normalize_conversation(messages)
             response = await self._create_chat_completion(messages)

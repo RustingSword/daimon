@@ -6,10 +6,10 @@ from daimon.agent.runtime import HookAction
 
 
 @pytest.mark.asyncio
-async def test_lite_runtime_raises_resume_with_prompt():
-    """Test that LiteRuntime raises ResumeWithPrompt exception"""
+async def test_lite_runtime_queues_steer_instead_of_raising():
+    """Test that LiteRuntime queues steer messages instead of raising ResumeWithPrompt"""
     from daimon.agent.lite_agent import LiteAgent
-    from daimon.agent.runtime.lite import LiteRuntime, ResumeWithPrompt
+    from daimon.agent.runtime.lite import LiteRuntime
     from daimon.agent.tools.registry import AgentToolRegistry
     from daimon.config import LiteAgentConfig
 
@@ -19,11 +19,13 @@ async def test_lite_runtime_raises_resume_with_prompt():
     runtime = LiteRuntime(lite_agent, hook_factories=[])
 
     action = HookAction.resume_with_prompt("New prompt")
+    steer_queue: asyncio.Queue[str] = asyncio.Queue()
 
-    with pytest.raises(ResumeWithPrompt) as exc_info:
-        await runtime._apply_hook_action(action, None)
+    # Should NOT raise, should queue instead
+    await runtime._apply_hook_action(action, None, steer_queue)
 
-    assert exc_info.value.prompt == "New prompt"
+    assert steer_queue.qsize() == 1
+    assert steer_queue.get_nowait() == "New prompt"
 
 
 @pytest.mark.asyncio
@@ -40,16 +42,17 @@ async def test_lite_runtime_raises_run_failed():
     runtime = LiteRuntime(lite_agent, hook_factories=[])
 
     action = HookAction.fail_run("Task failed")
+    steer_queue: asyncio.Queue[str] = asyncio.Queue()
 
     with pytest.raises(RunFailed) as exc_info:
-        await runtime._apply_hook_action(action, None)
+        await runtime._apply_hook_action(action, None, steer_queue)
 
     assert exc_info.value.text == "Task failed"
 
 
 @pytest.mark.asyncio
 async def test_lite_agent_handles_resume_with_prompt():
-    """Test that LiteAgent can resume with new prompt"""
+    """Test that LiteAgent can resume with new prompt (legacy fallback)"""
     from daimon.agent.lite_agent import LiteAgent
     from daimon.agent.runtime.lite import ResumeWithPrompt
     from daimon.agent.tools.registry import AgentToolRegistry
@@ -62,7 +65,7 @@ async def test_lite_agent_handles_resume_with_prompt():
     # Mock the _run_react_loop to raise ResumeWithPrompt on first call, then succeed
     call_count = 0
 
-    async def mock_run_react_loop(session_id, messages, progress_callback):
+    async def mock_run_react_loop(session_id, messages, progress_callback, *, get_pending_steers=None):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
@@ -91,7 +94,7 @@ async def test_lite_agent_handles_run_failed():
     lite_agent = LiteAgent(config, tool_registry)
 
     # Mock the _run_react_loop to raise RunFailed
-    async def mock_run_react_loop(session_id, messages, progress_callback):
+    async def mock_run_react_loop(session_id, messages, progress_callback, *, get_pending_steers=None):
         raise RunFailed("Task execution failed")
 
     lite_agent._run_react_loop = mock_run_react_loop
@@ -112,7 +115,7 @@ async def test_lite_agent_handles_cancelled_error():
     lite_agent = LiteAgent(config, tool_registry)
 
     # Mock the _run_react_loop to raise CancelledError
-    async def mock_run_react_loop(session_id, messages, progress_callback):
+    async def mock_run_react_loop(session_id, messages, progress_callback, *, get_pending_steers=None):
         raise asyncio.CancelledError()
 
     lite_agent._run_react_loop = mock_run_react_loop
@@ -136,7 +139,7 @@ async def test_lite_agent_max_resumes_limit():
     # Mock the _run_react_loop to always raise ResumeWithPrompt
     call_count = 0
 
-    async def mock_run_react_loop(session_id, messages, progress_callback):
+    async def mock_run_react_loop(session_id, messages, progress_callback, *, get_pending_steers=None):
         nonlocal call_count
         call_count += 1
         raise ResumeWithPrompt(f"Resume attempt {call_count}")
