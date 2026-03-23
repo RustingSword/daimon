@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -159,6 +160,35 @@ class _FakeSDKClientMultiTurn:
         self.disconnected = True
 
 
+class _FakeSDKClientBatched:
+    def __init__(self, turns: list[list[object]]) -> None:
+        self._turns = [list(turn) for turn in turns]
+        self._query_index = -1
+        self.connected = False
+        self.disconnected = False
+        self.queries: list[tuple[str, str]] = []
+
+    async def connect(self, prompt=None) -> None:
+        self.connected = True
+        self._initial_prompt = prompt
+
+    async def receive_messages(self):
+        if self._query_index < 0:
+            return
+        for msg in self._turns[self._query_index]:
+            yield msg
+
+    async def query(self, prompt: str, session_id: str = "default") -> None:
+        self._query_index += 1
+        self.queries.append((prompt, session_id))
+
+    async def interrupt(self) -> None:
+        return None
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+
 class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
     async def test_run_emits_reasoning_progress_and_uses_result_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -199,7 +229,7 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.response_text, "最终答案")
             self.assertEqual(result.session_id, "session_123")
             self.assertTrue(fake_client.connected)
-            self.assertFalse(fake_client.disconnected)  # pooled, not disconnected
+            self.assertTrue(fake_client.disconnected)
             self.assertTrue(
                 any(
                     event.get("type") == "item.completed"
@@ -314,9 +344,8 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(result.response_text, "恢复后完成")
             self.assertEqual(result.session_id, "session_123")
-            # Steer was injected via client.query(), not process restart
             self.assertTrue(fake_client.connected)
-            self.assertFalse(fake_client.disconnected)  # pooled, not disconnected
+            self.assertTrue(fake_client.disconnected)
             self.assertEqual(
                 sum(1 for event in progress_events if event.get("type") == "thread.started"),
                 1,
@@ -329,6 +358,152 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
                     for event in progress_events
                 )
             )
+
+    async def test_warm_session_reuses_connected_client_for_interactive_follow_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+            fake_client = _FakeSDKClientBatched(
+                [
+                    [
+                        ResultMessage(
+                            subtype="success",
+                            duration_ms=1,
+                            duration_api_ms=1,
+                            is_error=False,
+                            num_turns=1,
+                            session_id="session_123",
+                            result="第一次完成",
+                        )
+                    ],
+                    [
+                        ResultMessage(
+                            subtype="success",
+                            duration_ms=1,
+                            duration_api_ms=1,
+                            is_error=False,
+                            num_turns=1,
+                            session_id="session_123",
+                            result="第二次完成",
+                        )
+                    ],
+                ]
+            )
+
+            with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client) as mocked_client:
+                first = await provider.run("first", warm_session=True)
+                second = await provider.run("second", session_id="session_123", warm_session=True)
+                self.assertEqual(mocked_client.call_count, 1)
+
+            self.assertEqual(first.response_text, "第一次完成")
+            self.assertEqual(second.response_text, "第二次完成")
+            self.assertEqual(fake_client.queries, [("first", "default"), ("second", "session_123")])
+            self.assertTrue(fake_client.connected)
+            self.assertFalse(fake_client.disconnected)
+            await provider.close()
+            self.assertTrue(fake_client.disconnected)
+
+    async def test_warm_session_idle_ttl_expires_cached_actor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+            provider._WARM_SESSION_IDLE_SECS = 0.01
+
+            fake_client_1 = _FakeSDKClientBatched(
+                [[
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="第一次完成",
+                    )
+                ]]
+            )
+            fake_client_2 = _FakeSDKClientBatched(
+                [[
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="第二次完成",
+                    )
+                ]]
+            )
+
+            with patch(
+                "daimon.agent.runtime.claude.ClaudeSDKClient",
+                side_effect=[fake_client_1, fake_client_2],
+            ) as mocked_client:
+                await provider.run("first", warm_session=True)
+                await asyncio.sleep(0.05)
+                result = await provider.run("second", session_id="session_123", warm_session=True)
+                self.assertEqual(mocked_client.call_count, 2)
+
+            self.assertEqual(result.response_text, "第二次完成")
+            self.assertTrue(fake_client_1.disconnected)
+            await provider.close()
+            self.assertTrue(fake_client_2.disconnected)
+
+    async def test_cold_run_does_not_reuse_client_even_for_same_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+            fake_client_1 = _FakeSDKClientBatched(
+                [[
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="第一次完成",
+                    )
+                ]]
+            )
+            fake_client_2 = _FakeSDKClientBatched(
+                [[
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="第二次完成",
+                    )
+                ]]
+            )
+
+            with patch(
+                "daimon.agent.runtime.claude.ClaudeSDKClient",
+                side_effect=[fake_client_1, fake_client_2],
+            ) as mocked_client:
+                await provider.run("first", warm_session=False)
+                result = await provider.run("second", session_id="session_123", warm_session=False)
+                self.assertEqual(mocked_client.call_count, 2)
+
+            self.assertEqual(result.response_text, "第二次完成")
+            self.assertTrue(fake_client_1.disconnected)
+            self.assertTrue(fake_client_2.disconnected)
 
 
 if __name__ == "__main__":

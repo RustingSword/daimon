@@ -3,7 +3,7 @@ from __future__ import annotations
 from loguru import logger
 
 from daimon.agent.codex_provider import CodexProvider
-from daimon.agent.provider import AgentProvider, AgentResult, ProgressCallback
+from daimon.agent.provider import AgentProvider, AgentResult, ProgressCallback, RuntimeStatusSnapshot
 from daimon.config import AgentConfig
 
 
@@ -79,6 +79,7 @@ class AgentManager:
         progress_callback: ProgressCallback | None = None,
         provider: str | None = None,
         hooks: list | None = None,
+        warm_session: bool = False,
     ) -> AgentResult:
         """执行 AI agent 并返回结果"""
         selected_name = self.resolve_provider(provider)
@@ -94,4 +95,15 @@ class AgentManager:
             session_id=session_id,
             progress_callback=progress_callback,
             hooks=hooks,
+            warm_session=warm_session,
         )
+
+    async def close(self) -> None:
+        for provider in self._providers.values():
+            await provider.close()
+
+    async def runtime_snapshots(self) -> list[RuntimeStatusSnapshot]:
+        snapshots: list[RuntimeStatusSnapshot] = []
+        for provider in self._providers.values():
+            snapshots.extend(await provider.runtime_snapshots())
+        return snapshots

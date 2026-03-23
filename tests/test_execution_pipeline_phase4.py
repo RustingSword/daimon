@@ -25,6 +25,7 @@ class _FakeAgent:
         self.default_provider = "codex"
         self.last_provider: str | None = None
         self.last_session_id: str | None = None
+        self.last_warm_session = False
         self.thread_id = thread_id
 
     def resolve_provider(self, provider: str | None) -> str:
@@ -42,10 +43,19 @@ class _FakeAgent:
                 return candidate
         return self.default_provider
 
-    async def run(self, prompt: str, session_id=None, progress_callback=None, provider=None, hooks=None):
+    async def run(
+        self,
+        prompt: str,
+        session_id=None,
+        progress_callback=None,
+        provider=None,
+        hooks=None,
+        warm_session: bool = False,
+    ):
         del prompt, hooks
         self.last_provider = provider
         self.last_session_id = session_id
+        self.last_warm_session = warm_session
         assert progress_callback is not None
         await progress_callback({"type": "thread.started", "thread_id": self.thread_id})
         await progress_callback(
@@ -181,6 +191,7 @@ async def test_execution_requested_message_reuses_active_session_provider() -> N
     assert verbosity.ensured_chat_ids == ["100"]
     assert agent.last_provider == "lite"
     assert agent.last_session_id == "thread-old"
+    assert agent.last_warm_session is False
     assert any(text == "最终结果" for _chat_id, text, _kwargs in messenger.messages)
 
 
@@ -219,6 +230,7 @@ async def test_execution_requested_trigger_uses_requested_provider() -> None:
 
     assert verbosity.ensured_chat_ids == ["100"]
     assert agent.last_provider == "claude"
+    assert agent.last_warm_session is False
     assert any(text == "最终结果" for _chat_id, text, _kwargs in messenger.messages)
 
 
@@ -258,6 +270,7 @@ async def test_execution_requested_background_task_forwards_progress() -> None:
 
     assert verbosity.ensured_chat_ids == ["100"]
     assert agent.last_provider == "codex"
+    assert agent.last_warm_session is False
     assert any(
         event.get("type") == "item.completed"
         and event.get("item", {}).get("type") == "agent_message"
@@ -314,6 +327,7 @@ async def test_session_summary_generated_only_for_new_session_first_message() ->
     )
     await asyncio.sleep(0)
 
+    assert agent.last_warm_session is False
     assert summarizer.prompts == ["帮我分析这份日报"]
     assert storage.updated_summaries == [(12, "首条消息摘要")]
 
@@ -365,5 +379,46 @@ async def test_session_summary_not_generated_for_follow_up_message() -> None:
     await asyncio.sleep(0)
 
     assert agent.last_session_id == "thread-old"
+    assert agent.last_warm_session is False
     assert summarizer.prompts == []
     assert storage.updated_summaries == []
+
+
+@pytest.mark.asyncio
+async def test_execution_requested_interactive_claude_follow_up_enables_warm_session() -> None:
+    agent = _FakeAgent(thread_id="thread-claude")
+    storage = _FakeStorage()
+    storage.active_session = _SessionRecord(session_id=9, thread_id="thread-claude", provider="claude")
+    progress = _FakeProgressHandler()
+    messenger = _FakeMessenger()
+    verbosity = _FakeVerbosity()
+    pipeline = ExecutionPipeline(
+        agent,
+        storage,
+        _FakePromptBuilder(),
+        progress,
+        messenger,
+        verbosity,
+    )
+
+    await pipeline.handle(
+        Event(
+            type=EXECUTION_REQUESTED,
+            payload={
+                "source": "message",
+                "chat_id": "100",
+                "text": "继续",
+                "attachments": [],
+                "requested_provider": None,
+                "reply_to_message_id": None,
+                "verbosity_override": None,
+                "force_new_session": False,
+                "execution_mode": "interactive",
+            },
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+
+    assert agent.last_provider == "claude"
+    assert agent.last_session_id == "thread-claude"
+    assert agent.last_warm_session is True

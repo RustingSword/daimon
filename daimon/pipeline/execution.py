@@ -35,6 +35,7 @@ class ExecutionRequest:
     with_session_prefix: bool = True
     verbosity_override: str | None = None
     include_agents_instructions: bool | None = None
+    warm_session: bool = False
     timeout_message: str = "任务执行超时，请稍后再试。"
     failure_message_prefix: str = "任务执行失败: "
     corrupted_session_message: str = "当前会话历史已损坏，请使用 `/new` 创建新会话。"
@@ -273,6 +274,7 @@ class AgentExecutionRunner:
                     progress_callback=bridge.handle,
                     provider=run_provider,
                     hooks=hooks,
+                    warm_session=request.warm_session and run_provider == "claude",
                 )
             except SessionCorruptedError as exc:
                 logger.warning("Corrupted session detected for chat_id={}: {}", request.chat_id, exc)

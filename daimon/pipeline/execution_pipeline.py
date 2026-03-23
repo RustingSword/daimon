@@ -90,6 +90,7 @@ class ExecutionPipeline:
             verbosity_override=str(verbosity_override) if verbosity_override else None,
         )
         request = await self._request_factory.build(intent, _resolve_profile(payload))
+        request.warm_session = source == "message" and _is_interactive_execution(payload)
         request.runtime_event_payload = payload
         if request.response_session_id is not None:
             payload["session_id"] = request.response_session_id
@@ -108,3 +109,8 @@ def _resolve_profile(payload: dict) -> object:
     if execution_mode == "background":
         return QUEUED_TASK_PROFILE
     return INTERACTIVE_MESSAGE_PROFILE
+
+
+def _is_interactive_execution(payload: dict) -> bool:
+    execution_mode = str(payload.get("execution_mode") or "interactive").strip().lower()
+    return execution_mode == "interactive"

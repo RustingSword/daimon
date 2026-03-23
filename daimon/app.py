@@ -137,7 +137,8 @@ class DaimonApp:
                     self._command_worker,
                     self._task_worker,
                     self._maintenance_worker,
-                ]
+                ],
+                self._agent.runtime_snapshots,
             ),
             self._execution_runner,
             self._request_factory,
@@ -181,6 +182,7 @@ class DaimonApp:
         await self._task_worker.stop()
         await self._maintenance_worker.stop()
         await self._command_worker.stop()
+        await self._agent.close()
         await self._memory.close()
         await self._storage.close()
 

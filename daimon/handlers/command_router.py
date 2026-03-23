@@ -323,13 +323,13 @@ class CommandRouter:
         if not self._task_status_provider:
             await self._messenger.send_markdown(chat_id, "任务状态功能未启用。")
             return
-        snapshots = await self._task_status_provider.snapshot()
+        snapshot = await self._task_status_provider.snapshot()
         rows: list[list[str]] = []
         total_pending = 0
         total_active = 0
         now = datetime.now(timezone.utc)
 
-        for worker in snapshots:
+        for worker in snapshot.workers:
             pending = worker.pending
             total_pending += pending
             if not worker.active:
@@ -347,13 +347,37 @@ class CommandRouter:
             rows,
         )
         summary = f"总计：Pending {total_pending} / Active {total_active}"
-        message = "\n".join(
-            [
-                "<b>任务队列</b>",
-                table_html,
-                html.escape(summary),
+        sections = [
+            "<b>任务队列</b>",
+            table_html,
+            html.escape(summary),
+        ]
+
+        warm_sessions = [item for item in snapshot.runtimes if item.kind == "warm_session"]
+        if warm_sessions:
+            warm_rows = [
+                [
+                    item.provider.capitalize(),
+                    item.state,
+                    str(item.session_id or "-"),
+                    _format_duration_seconds(item.idle_seconds),
+                ]
+                for item in warm_sessions
             ]
-        )
+            warm_table = _render_table_html(
+                ["Provider", "State", "Session", "Idle"],
+                warm_rows,
+            )
+            sections.extend(
+                [
+                    "",
+                    "<b>Warm Sessions</b>",
+                    warm_table,
+                    html.escape(f"总计：{len(warm_sessions)}"),
+                ]
+            )
+
+        message = "\n".join(sections)
         await self._messenger.send_message(
             chat_id,
             message,
@@ -482,6 +506,16 @@ def _format_local_time(dt: datetime) -> str:
 
 def _format_age(now: datetime, started_at: datetime) -> str:
     delta = max(0, int((now - started_at).total_seconds()))
+    return _format_duration(delta)
+
+
+def _format_duration_seconds(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return _format_duration(max(0, int(value)))
+
+
+def _format_duration(delta: int) -> str:
     hours, remainder = divmod(delta, 3600)
     minutes, seconds = divmod(remainder, 60)
     if hours > 0:

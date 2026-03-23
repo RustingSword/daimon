@@ -102,8 +102,10 @@ class LiteAgentProvider(AgentProvider):
         session_id: str | None = None,
         progress_callback: ProgressCallback | None = None,
         hooks: list | None = None,
+        warm_session: bool = False,
     ) -> AgentResult:
         """执行任务（适配现有接口）"""
+        del warm_session
         # 检查是否有强制指定的工具（如 /codex 命令）
         force_tool = self._extract_force_tool(prompt)
         if force_tool:

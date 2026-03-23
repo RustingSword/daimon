@@ -4,10 +4,12 @@ import unittest
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from daimon.agent.provider import RuntimeStatusSnapshot
 from daimon.event_bus import Event
 from daimon.events import EXECUTION_REQUESTED, MAINTENANCE_REQUESTED
 from daimon.handlers.command_router import CommandRouter
 from daimon.pipeline.execution import ExecutionRequest
+from daimon.tasks import TaskStatusSnapshot, WorkerSnapshot
 
 
 class _FakeMessenger:
@@ -15,6 +17,9 @@ class _FakeMessenger:
         self.messages: list[tuple[str, str, dict]] = []
 
     async def send_markdown(self, chat_id: str, text: str, **kwargs):
+        self.messages.append((chat_id, text, kwargs))
+
+    async def send_message(self, chat_id: str, text: str, **kwargs):
         self.messages.append((chat_id, text, kwargs))
 
 
@@ -69,6 +74,24 @@ class _FakeExecutionRunner:
     async def execute(self, request: ExecutionRequest) -> bool:
         self.requests.append(request)
         return True
+
+
+class _FakeTaskStatusProvider:
+    async def snapshot(self) -> TaskStatusSnapshot:
+        return TaskStatusSnapshot(
+            workers=[
+                WorkerSnapshot(name="interactive-worker", pending=1, active=[]),
+            ],
+            runtimes=[
+                RuntimeStatusSnapshot(
+                    provider="claude",
+                    kind="warm_session",
+                    session_id="thread-123",
+                    state="idle",
+                    idle_seconds=12,
+                )
+            ],
+        )
 
 
 class CommandRouterExecutionTest(unittest.IsolatedAsyncioTestCase):
@@ -190,6 +213,29 @@ class CommandRouterExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.payload["thread_id"], "thread-1")
         self.assertEqual(event.payload["provider"], "claude")
         self.assertTrue(any("会话压缩已进入队列" in text for _chat_id, text, _kwargs in messenger.messages))
+
+    async def test_cmd_tasks_shows_warm_sessions_in_separate_section(self) -> None:
+        messenger = _FakeMessenger()
+        router = CommandRouter(
+            messenger,
+            _FakeStorage(),
+            _FakeAgent(),
+            _FakeMemory(),
+            "/tmp/workspace",
+            None,
+            _FakeVerbosity(),
+            None,
+            _FakeTaskStatusProvider(),
+        )
+
+        await router._cmd_tasks("100", [])
+
+        self.assertEqual(len(messenger.messages), 1)
+        text = messenger.messages[0][1]
+        self.assertIn("任务队列", text)
+        self.assertIn("Warm Sessions", text)
+        self.assertIn("thread-123", text)
+        self.assertIn("总计：Pending 1 / Active 0", text)
 
 
 if __name__ == "__main__":

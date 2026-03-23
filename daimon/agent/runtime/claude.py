@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
@@ -14,90 +13,71 @@ from loguru import logger
 from daimon.agent.claude_adapter import ClaudeCodexEventAdapter
 from daimon.agent.claude_env import build_env_config
 from daimon.agent.provider import AgentResult, ProgressCallback
-from daimon.agent.runtime import HookAction, HookContext, ProviderHook
+from daimon.agent.runtime import HookContext, ProviderHook
 from daimon.config import AgentConfig
 
 HookFactory = Callable[[], ProviderHook]
 
 
-class ClaudeRuntime:
+class ClaudeConversation:
     def __init__(
         self,
         config: AgentConfig,
         adapter: ClaudeCodexEventAdapter,
         hook_factories: list[HookFactory] | None = None,
+        *,
+        session_id: str | None = None,
     ) -> None:
         self._config = config
         self._adapter = adapter
         self._hook_factories = list(hook_factories or [])
-        self._pool: dict[str, tuple[ClaudeSDKClient, float]] = {}
-        self._cleanup_task: asyncio.Task[None] | None = None
+        self._session_id = session_id
+        self._client: ClaudeSDKClient | None = None
+        self._resume_session: str | None = None
 
-    async def run(
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    async def run_turn(
         self,
         prompt: str,
-        session_id: str | None = None,
+        *,
         progress_callback: ProgressCallback | None = None,
-    ) -> AgentResult:
+        hooks: list[ProviderHook] | None = None,
+    ) -> tuple[AgentResult, bool]:
         events: list[dict[str, Any]] = []
         assistant_text_parts: list[str] = []
         result_text_parts: list[str] = []
-        actual_session_id = session_id
+        actual_session_id = self._session_id if self._client is not None else None
         session_started = False
-        resume_session: str | None = None
+        pending_turns = 1
+        terminal_result_text: str | None = None
         reusable = True
 
         logger.info(
             "ClaudeAgent: start session_id={} model={} prompt={}",
-            session_id or "-",
+            self._session_id or "-",
             self._config.claude_model,
             self._adapter.compact_for_log(self._adapter.extract_user_message_for_log(prompt)),
         )
 
-        await self._pool_cleanup()
-        pooled_client = self._pool_take(session_id)
-
-        if pooled_client is not None:
-            client = pooled_client
-            session_started = True
-            logger.debug("ClaudeAgent: reusing pooled client session_id={}", session_id)
-        else:
-            env_config = build_env_config(self._config.workspace_dir)
-            cli_path = shutil.which("claude")
-            resume_session = self._resolve_resume_session(session_id)
-            options = ClaudeAgentOptions(
-                cwd=str(Path(self._config.workspace_dir).expanduser()),
-                model=self._config.claude_model,
-                fallback_model=self._config.claude_fallback_model,
-                permission_mode="bypassPermissions",
-                env=env_config,
-                resume=resume_session,
-                cli_path=cli_path,
-                setting_sources=["user", "project"],
-            )
-            client = ClaudeSDKClient(options)
-        hooks = [factory() for factory in self._hook_factories]
-        pending_turns = 1
-        terminal_result_text: str | None = None
+        client = await self._ensure_client()
 
         try:
-            if pooled_client is None:
-                await client.connect()
-            await client.query(prompt)
+            query_session_id = self._session_id or "default"
+            await client.query(prompt, session_id=query_session_id)
 
-            if resume_session and not session_started:
-                actual_session_id = resume_session
+            if self._resume_session and not session_started:
+                actual_session_id = self._resume_session
                 session_started = True
                 session_start_event = {"type": "thread.started", "thread_id": actual_session_id}
                 await self._emit_progress_event(events, progress_callback, session_start_event)
                 logger.debug("ClaudeAgent: resumed session_id={}", actual_session_id)
 
-            hook_context = HookContext(
-                provider="claude",
-                current_prompt=prompt,
-                session_id=actual_session_id or resume_session,
-                attempt=0,
-            )
+            active_hooks = [factory() for factory in self._hook_factories]
+            if hooks:
+                active_hooks.extend(hooks)
 
             async for message in client.receive_messages():
                 message_session_id = self._adapter.extract_session_id(message)
@@ -110,18 +90,20 @@ class ClaudeRuntime:
                 elif message_session_id:
                     actual_session_id = message_session_id
 
+                if actual_session_id:
+                    self._session_id = actual_session_id
+
                 hook_context = HookContext(
                     provider="claude",
                     current_prompt=prompt,
-                    session_id=actual_session_id or resume_session,
+                    session_id=actual_session_id or self._resume_session,
                     attempt=0,
                 )
 
-                # Process hooks
                 should_break = False
                 for event in self._adapter.normalized_events(message):
                     actions = []
-                    for hook in hooks:
+                    for hook in active_hooks:
                         actions.extend(hook.on_event(event, hook_context))
                     for action in actions:
                         if action.type == "resume_with_prompt":
@@ -132,7 +114,10 @@ class ClaudeRuntime:
                                     actual_session_id,
                                     self._adapter.compact_for_log(steer_prompt),
                                 )
-                                await client.query(steer_prompt)
+                                await client.query(
+                                    steer_prompt,
+                                    session_id=actual_session_id or self._session_id or "default",
+                                )
                                 pending_turns += 1
                         elif action.type == "fail_run":
                             terminal_result_text = action.payload.get("text")
@@ -155,11 +140,9 @@ class ClaudeRuntime:
                         await client.interrupt()
                     break
 
-                # Emit codex events
                 for codex_event in self._adapter.convert_to_codex_events(message):
                     await self._emit_progress_event(events, progress_callback, codex_event)
 
-                # Collect text
                 if isinstance(message, ResultMessage) and isinstance(message.result, str):
                     result_text_parts.append(message.result)
                 elif isinstance(message, AssistantMessage):
@@ -173,12 +156,16 @@ class ClaudeRuntime:
                         if text:
                             assistant_text_parts.append(text)
 
-                # Track turn completion
                 if isinstance(message, ResultMessage):
                     pending_turns -= 1
                     if pending_turns <= 0:
                         break
 
+        except asyncio.CancelledError:
+            reusable = False
+            with suppress(Exception):
+                await client.interrupt()
+            raise
         except Exception as error:
             reusable = False
             logger.exception("Error in Claude Agent SDK")
@@ -189,23 +176,50 @@ class ClaudeRuntime:
                 error_details += f"\nStderr: {error.stderr}"
             result_text_parts.append(f"Claude Agent SDK Error: {error_details}")
 
-        if reusable and actual_session_id:
-            await self._pool_return(actual_session_id, client)
-        else:
-            with suppress(Exception):
-                await client.disconnect()
-
         if terminal_result_text is not None:
             result_text_parts.append(terminal_result_text)
 
         response_text = "".join(result_text_parts).strip() or "".join(assistant_text_parts).strip()
-        return AgentResult(
-            session_id=actual_session_id,
-            response_text=response_text,
-            events=events,
-            media=[],
-            tts_text=None,
+        return (
+            AgentResult(
+                session_id=actual_session_id,
+                response_text=response_text,
+                events=events,
+                media=[],
+                tts_text=None,
+            ),
+            reusable,
         )
+
+    async def close(self) -> None:
+        client = self._client
+        self._client = None
+        if client is None:
+            return
+        with suppress(BaseException):
+            await asyncio.shield(client.disconnect())
+
+    async def _ensure_client(self) -> ClaudeSDKClient:
+        if self._client is not None:
+            return self._client
+
+        self._resume_session = self._resolve_resume_session(self._session_id)
+        env_config = build_env_config(self._config.workspace_dir)
+        cli_path = shutil.which("claude")
+        options = ClaudeAgentOptions(
+            cwd=str(Path(self._config.workspace_dir).expanduser()),
+            model=self._config.claude_model,
+            fallback_model=self._config.claude_fallback_model,
+            permission_mode="bypassPermissions",
+            env=env_config,
+            resume=self._resume_session,
+            cli_path=cli_path,
+            setting_sources=["user", "project"],
+        )
+        client = ClaudeSDKClient(options)
+        await client.connect()
+        self._client = client
+        return client
 
     async def _emit_progress_event(
         self,
@@ -216,47 +230,6 @@ class ClaudeRuntime:
         events.append(event)
         if progress_callback:
             await progress_callback(event)
-
-    # ---- client pool (LRU, max 2) ----
-
-    _POOL_MAX = 2
-    _POOL_IDLE_SECS = 600
-
-    def _pool_take(self, session_id: str | None) -> ClaudeSDKClient | None:
-        if not session_id or session_id not in self._pool:
-            return None
-        client, _ = self._pool.pop(session_id)
-        return client
-
-    async def _pool_return(self, session_id: str, client: ClaudeSDKClient) -> None:
-        while len(self._pool) >= self._POOL_MAX:
-            oldest_key = next(iter(self._pool))
-            evicted, _ = self._pool.pop(oldest_key)
-            logger.debug("ClaudeAgent: evicting pooled client session_id={}", oldest_key)
-            with suppress(Exception):
-                await evicted.disconnect()
-        self._pool[session_id] = (client, time.monotonic())
-        logger.debug("ClaudeAgent: pooled client session_id={} pool_size={}", session_id, len(self._pool))
-        self._ensure_cleanup_task()
-
-    async def _pool_cleanup(self) -> None:
-        now = time.monotonic()
-        expired = [k for k, (_, ts) in self._pool.items() if now - ts > self._POOL_IDLE_SECS]
-        for key in expired:
-            client, _ = self._pool.pop(key)
-            logger.debug("ClaudeAgent: idle-evicting pooled client session_id={}", key)
-            with suppress(Exception):
-                await client.disconnect()
-
-    def _ensure_cleanup_task(self) -> None:
-        if self._cleanup_task is None or self._cleanup_task.done():
-            self._cleanup_task = asyncio.create_task(self._pool_cleanup_loop())
-
-    async def _pool_cleanup_loop(self) -> None:
-        while self._pool:
-            await asyncio.sleep(60)
-            await self._pool_cleanup()
-        logger.debug("ClaudeAgent: pool empty, cleanup loop exiting")
 
     def _resolve_resume_session(self, session_id: str | None, require_file: bool = True) -> str | None:
         if not session_id:
@@ -281,3 +254,41 @@ class ClaudeRuntime:
         workspace_path = Path(self._config.workspace_dir).expanduser().resolve()
         project_name = str(workspace_path).replace("/", "-")
         return Path.home() / ".claude" / "projects" / project_name / f"{session_id}.jsonl"
+
+
+class ClaudeRuntime:
+    def __init__(
+        self,
+        config: AgentConfig,
+        adapter: ClaudeCodexEventAdapter,
+        hook_factories: list[HookFactory] | None = None,
+    ) -> None:
+        self._config = config
+        self._adapter = adapter
+        self._hook_factories = list(hook_factories or [])
+
+    def create_conversation(self, session_id: str | None = None) -> ClaudeConversation:
+        return ClaudeConversation(
+            self._config,
+            self._adapter,
+            self._hook_factories,
+            session_id=session_id,
+        )
+
+    async def run(
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        progress_callback: ProgressCallback | None = None,
+        hooks: list[ProviderHook] | None = None,
+    ) -> AgentResult:
+        conversation = self.create_conversation(session_id=session_id)
+        try:
+            result, _reusable = await conversation.run_turn(
+                prompt,
+                progress_callback=progress_callback,
+                hooks=hooks,
+            )
+            return result
+        finally:
+            await conversation.close()
