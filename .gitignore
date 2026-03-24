@@ -36,3 +36,4 @@ MEMORY.md
 memory/
 reports/
 .learnings/
+.env.bak*
