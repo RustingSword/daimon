@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 from telegram import Bot
 from telegram.error import TelegramError
+from telegram.request import HTTPXRequest
 
 from daimon.audio.tts import TTSService
 from daimon.config import TTSConfig
@@ -23,8 +25,19 @@ from daimon.telegram.send_core import (
 class TelegramSender:
     """Telegram 发送器 - 支持文件和 TTS 发送"""
 
+    # Large file uploads (PDF/video) need generous write_timeout.
+    # Default 20s is too short; 120s covers files up to ~50MB on slow links.
+    DEFAULT_WRITE_TIMEOUT = 120
+    DEFAULT_READ_TIMEOUT = 30
+    DEFAULT_CONNECT_TIMEOUT = 10
+
     def __init__(self, bot_token: str, default_chat_id: int | str | None = None):
-        self.bot = Bot(token=bot_token)
+        request = HTTPXRequest(
+            connect_timeout=self.DEFAULT_CONNECT_TIMEOUT,
+            read_timeout=self.DEFAULT_READ_TIMEOUT,
+            write_timeout=self.DEFAULT_WRITE_TIMEOUT,
+        )
+        self.bot = Bot(token=bot_token, request=request)
         self.default_chat_id = normalize_chat_id(default_chat_id)
 
     async def send_file(

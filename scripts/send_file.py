@@ -52,7 +52,12 @@ async def main():
     # Create sender
     sender = TelegramSender(bot_token=bot_token, default_chat_id=default_chat_id)
 
-    # Send files
+    # Send files with progress output
+    total = len(args.files)
+    for i, f in enumerate(args.files, 1):
+        size_mb = Path(f).stat().st_size / (1024 * 1024) if Path(f).exists() else 0
+        print(f"[{i}/{total}] Uploading {Path(f).name} ({size_mb:.1f}MB)...", flush=True)
+
     result = await sender.send_file(
         files=args.files,
         chat_id=args.chat_id,
@@ -61,6 +66,8 @@ async def main():
     )
 
     # Output result as JSON
+    if result["success"]:
+        print(f"All {total} file(s) sent successfully.", flush=True)
     print(json.dumps(result, ensure_ascii=False))
 
     # Exit with appropriate code
