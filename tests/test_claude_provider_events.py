@@ -511,5 +511,41 @@ class ClaudeProviderCleanupTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(provider.close(), timeout=5.0)
 
 
+    async def test_transport_closed_even_when_disconnect_raises(self) -> None:
+        """If disconnect() raises, transport.close() must still be called."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+
+            fake_transport = MagicMock()
+            fake_transport.close = AsyncMock()
+
+            fake_client = _FakeSDKClient(
+                [
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="完成",
+                    )
+                ]
+            )
+            fake_client.disconnect = AsyncMock(side_effect=RuntimeError("ExceptionGroup from __aexit__"))
+            fake_client._transport = fake_transport
+
+            with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client):
+                await provider.run("test prompt")
+
+            # Transport must be closed even though disconnect() raised
+            fake_transport.close.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()

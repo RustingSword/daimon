@@ -198,8 +198,19 @@ class ClaudeConversation:
         self._client = None
         if client is None:
             return
-        with suppress(BaseException):
-            await asyncio.wait_for(asyncio.shield(client.disconnect()), timeout=10.0)
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=10.0)
+        except BaseException:
+            pass
+        # Ensure transport is always closed even if disconnect() failed.
+        # SDK's Query.close() can skip transport.close() when its task group
+        # __aexit__ raises a non-CancelledError (e.g. BrokenPipeError from
+        # _handle_control_request). An unclosed stdout pipe fd left in the
+        # epoll set causes the asyncio event loop to busy-spin on POLLHUP.
+        transport = getattr(client, "_transport", None)
+        if transport is not None:
+            with suppress(BaseException):
+                await transport.close()
 
     async def _ensure_client(self) -> ClaudeSDKClient:
         if self._client is not None:
