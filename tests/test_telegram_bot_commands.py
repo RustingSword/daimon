@@ -4,7 +4,7 @@ import pytest
 
 from daimon.config_models import TelegramConfig
 from daimon.events import TELEGRAM_COMMAND, TELEGRAM_SEND
-from daimon.telegram.bot import TelegramBot
+from daimon.telegram.bot import KNOWN_COMMANDS, TelegramBot
 
 
 class _FakeEventBus:
@@ -60,3 +60,7 @@ async def test_known_command_is_ignored_by_unknown_command_handler():
     await bot._handle_unknown_command(update, None)
 
     assert event_bus.published == []
+
+
+def test_switch_command_is_registered() -> None:
+    assert "switch" in KNOWN_COMMANDS

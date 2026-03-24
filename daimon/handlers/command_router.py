@@ -4,6 +4,7 @@ import html
 import os
 import subprocess
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +24,14 @@ from daimon.messaging.messenger import Messenger
 from daimon.pipeline.compact import execute_compact
 from daimon.pipeline.execution import (
     AgentExecutionRunner,
+)
+from daimon.provider_switch import (
+    DEFAULT_PROFILE_PATH,
+    DEFAULT_SETTINGS_PATH,
+    init_profile_config,
+    load_switch_config,
+    read_current_snapshot,
+    switch_provider,
 )
 from daimon.storage import Storage
 from daimon.tasks import TaskStatusProvider
@@ -47,6 +56,8 @@ class CommandRouter:
         execution_request_factory: ExecutionRequestFactory | None = None,
         enqueue_maintenance: EventEnqueuer | None = None,
         task_registry=None,
+        provider_switch_profiles_path: str | Path | None = None,
+        provider_switch_settings_path: str | Path | None = None,
     ) -> None:
         self._messenger = messenger
         self._storage = storage
@@ -61,11 +72,23 @@ class CommandRouter:
         self._enqueue_maintenance = enqueue_maintenance
         self._ingress = ExecutionIngress()
         self._task_registry = task_registry
+        self._provider_switch_profiles_path = (
+            Path(provider_switch_profiles_path).expanduser()
+            if provider_switch_profiles_path is not None
+            else DEFAULT_PROFILE_PATH
+        )
+        self._provider_switch_settings_path = (
+            Path(provider_switch_settings_path).expanduser()
+            if provider_switch_settings_path is not None
+            else DEFAULT_SETTINGS_PATH
+        )
+        self._provider_switch_dotenv_path = Path(workspace_dir).expanduser() / ".env"
 
         self._handlers = {
             "start": self._cmd_start,
             "help": self._cmd_help,
             "restart": self._cmd_restart,
+            "switch": self._cmd_switch,
             "new": self._cmd_new,
             "claude": self._cmd_claude,
             "codex": self._cmd_codex,
@@ -102,6 +125,7 @@ class CommandRouter:
                     "- `/start` - 开始对话",
                     "- `/help` - 显示帮助",
                     "- `/restart` - 重启 Daimon 服务（执行 `./scripts/run.sh restart`）",
+                    "- `/switch [init|list|current|<provider>]` - 切换 Claude Code provider",
                     "- `/new [-b codex|claude|lite] [任务]` - 新建会话（可指定后端）",
                     "- `/claude [任务]` - 新建 Claude 会话（等价于 `/new -b claude`）",
                     "- `/codex [任务]` - 新建 Codex 会话（等价于 `/new -b codex`）",
@@ -319,6 +343,169 @@ class CommandRouter:
             with_session_prefix=False,
         )
 
+    async def _cmd_switch(self, chat_id: str, args: list[str]) -> None:
+        usage = (
+            "**用法**\n"
+            "- `/switch` - 查看当前状态与可用 provider\n"
+            "- `/switch init [--force]` - 生成 provider 配置模板\n"
+            "- `/switch list` - 列出可切换 provider\n"
+            "- `/switch current` - 查看当前生效配置\n"
+            "- `/switch <provider>` - 切换到指定 provider"
+        )
+
+        if not args:
+            lines = [usage]
+            try:
+                lines.extend(self._render_switch_current_lines())
+            except Exception as exc:
+                logger.exception("Failed to read current provider switch snapshot")
+                lines.extend(["", f"当前配置读取失败: `{exc}`"])
+            try:
+                lines.extend(["", *self._render_switch_list_lines()])
+            except FileNotFoundError:
+                lines.extend(
+                    [
+                        "",
+                        f"未找到 provider 配置文件: `{self._provider_switch_profiles_path}`",
+                        "先执行 `/switch init` 生成模板，再编辑其中的 provider 配置。",
+                    ]
+                )
+            except Exception as exc:
+                logger.exception("Failed to list provider switch profiles")
+                lines.extend(["", f"provider 列表读取失败: `{exc}`"])
+            await self._messenger.send_markdown(chat_id, "\n".join(lines), with_session_prefix=False)
+            return
+
+        action = args[0].strip().lower()
+        if action == "init":
+            force = any(token.strip().lower() in {"--force", "force"} for token in args[1:])
+            try:
+                config = init_profile_config(
+                    self._provider_switch_profiles_path,
+                    settings_path=self._provider_switch_settings_path,
+                    dotenv_path=self._provider_switch_dotenv_path,
+                    force=force,
+                )
+            except FileExistsError:
+                await self._messenger.send_markdown(
+                    chat_id,
+                    f"provider 配置已存在：`{self._provider_switch_profiles_path}`\n"
+                    "如需覆盖请使用：`/switch init --force`",
+                    with_session_prefix=False,
+                )
+                return
+            except Exception as exc:
+                logger.exception("Failed to init provider switch profiles")
+                await self._messenger.send_markdown(
+                    chat_id,
+                    f"初始化 provider 配置失败: `{exc}`",
+                    with_session_prefix=False,
+                )
+                return
+
+            lines = [
+                f"已生成 provider 配置：`{self._provider_switch_profiles_path}`",
+                "",
+                *self._format_provider_lines(config),
+                "",
+                "请编辑其中的 provider 项后，再用 `/switch <provider>` 切换。",
+            ]
+            await self._messenger.send_markdown(chat_id, "\n".join(lines), with_session_prefix=False)
+            return
+
+        if action == "list":
+            try:
+                lines = self._render_switch_list_lines()
+            except FileNotFoundError:
+                await self._messenger.send_markdown(
+                    chat_id,
+                    f"未找到 provider 配置文件: `{self._provider_switch_profiles_path}`\n"
+                    "先执行 `/switch init` 生成模板。",
+                    with_session_prefix=False,
+                )
+                return
+            except Exception as exc:
+                logger.exception("Failed to list provider switch profiles")
+                await self._messenger.send_markdown(
+                    chat_id,
+                    f"读取 provider 列表失败: `{exc}`",
+                    with_session_prefix=False,
+                )
+                return
+            await self._messenger.send_markdown(chat_id, "\n".join(lines), with_session_prefix=False)
+            return
+
+        if action == "current":
+            try:
+                lines = self._render_switch_current_lines()
+            except Exception as exc:
+                logger.exception("Failed to read current provider switch snapshot")
+                await self._messenger.send_markdown(
+                    chat_id,
+                    f"读取当前 provider 状态失败: `{exc}`",
+                    with_session_prefix=False,
+                )
+                return
+            await self._messenger.send_markdown(chat_id, "\n".join(lines), with_session_prefix=False)
+            return
+
+        provider_name = action
+        if action == "set":
+            if len(args) < 2 or not args[1].strip():
+                await self._messenger.send_markdown(
+                    chat_id,
+                    "缺少 provider 名称。\n用法：`/switch <provider>` 或 `/switch set <provider>`",
+                    with_session_prefix=False,
+                )
+                return
+            provider_name = args[1].strip()
+
+        try:
+            result = switch_provider(
+                self._provider_switch_profiles_path,
+                provider_name,
+                settings_path=self._provider_switch_settings_path,
+                dotenv_path=self._provider_switch_dotenv_path,
+            )
+            updated_default_provider = result.dotenv_updates.get("AGENT_PROVIDER")
+            if updated_default_provider:
+                with suppress(ValueError):
+                    self._agent.set_default_provider(updated_default_provider)
+        except FileNotFoundError:
+            await self._messenger.send_markdown(
+                chat_id,
+                f"未找到 provider 配置文件: `{self._provider_switch_profiles_path}`\n"
+                "先执行 `/switch init` 生成模板。",
+                with_session_prefix=False,
+            )
+            return
+        except Exception as exc:
+            logger.exception("Failed to switch provider")
+            await self._messenger.send_markdown(
+                chat_id,
+                f"切换 provider 失败: `{exc}`",
+                with_session_prefix=False,
+            )
+            return
+
+        lines = [
+            f"已切换 provider：`{result.provider}`",
+            f"- settings: `{result.settings_path}`",
+            f"- dotenv: `{result.dotenv_path}`",
+        ]
+        if result.settings_backup_path:
+            lines.append(f"- settings 备份: `{result.settings_backup_path}`")
+        if result.dotenv_backup_path:
+            lines.append(f"- dotenv 备份: `{result.dotenv_backup_path}`")
+        lines.extend(
+            [
+                "",
+                "新的 Claude 会话会读取这次更新后的配置。",
+                "如果你同时改了默认后端，希望所有默认行为完全按新环境重载，可以再执行 `/restart`。",
+            ]
+        )
+        await self._messenger.send_markdown(chat_id, "\n".join(lines), with_session_prefix=False)
+
     async def _cmd_tasks(self, chat_id: str, args: list[str]) -> None:
         if not self._task_status_provider:
             await self._messenger.send_markdown(chat_id, "任务状态功能未启用。")
@@ -450,6 +637,42 @@ class CommandRouter:
                 chat_id,
                 f"❌ 强制停止失败：任务 `{task.task_id}` 未找到或无法停止",
             )
+
+    def _render_switch_list_lines(self) -> list[str]:
+        config = load_switch_config(self._provider_switch_profiles_path)
+        return self._format_provider_lines(config)
+
+    def _format_provider_lines(self, config) -> list[str]:
+        lines = ["**可用 Provider**"]
+        for name in sorted(config.providers):
+            marker = " (active)" if config.active == name else ""
+            description = config.providers[name].description or ""
+            if description:
+                lines.append(f"- `{name}`{marker} - {description}")
+            else:
+                lines.append(f"- `{name}`{marker}")
+        return lines
+
+    def _render_switch_current_lines(self) -> list[str]:
+        snapshot = read_current_snapshot(
+            settings_path=self._provider_switch_settings_path,
+            dotenv_path=self._provider_switch_dotenv_path,
+            config_path=self._provider_switch_profiles_path,
+        )
+        lines = ["**当前 Provider 状态**"]
+        if snapshot.active_profile:
+            lines.append(f"- active profile: `{snapshot.active_profile}`")
+
+        dotenv_provider = snapshot.dotenv_env.get("AGENT_PROVIDER")
+        if dotenv_provider:
+            lines.append(f"- AGENT_PROVIDER: `{dotenv_provider}`")
+        settings_base_url = snapshot.settings_env.get("ANTHROPIC_BASE_URL")
+        if settings_base_url:
+            lines.append(f"- settings ANTHROPIC_BASE_URL: `{settings_base_url}`")
+        dotenv_base_url = snapshot.dotenv_env.get("ANTHROPIC_BASE_URL")
+        if dotenv_base_url:
+            lines.append(f"- .env ANTHROPIC_BASE_URL: `{dotenv_base_url}`")
+        return lines
 
 
 def _parse_new_command_args(args: list[str]) -> tuple[str | None, str, str | None]:

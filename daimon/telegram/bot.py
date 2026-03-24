@@ -42,6 +42,7 @@ COMMAND_SPECS = (
     ("start", "开始使用 Daimon"),
     ("help", "显示帮助信息"),
     ("restart", "重启 Daimon 服务"),
+    ("switch", "切换 Claude Code provider"),
     ("new", "新建会话"),
     ("claude", "新建 Claude 会话"),
     ("codex", "新建 Codex 会话"),

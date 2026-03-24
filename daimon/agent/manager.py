@@ -21,6 +21,13 @@ class AgentManager:
     def default_provider(self) -> str:
         return self._default_provider
 
+    def set_default_provider(self, provider: str) -> str:
+        normalized = self.resolve_provider(provider)
+        self._default_provider = normalized
+        self._config.provider = normalized
+        logger.info("AgentManager default provider updated to {}", normalized)
+        return normalized
+
     def resolve_provider(self, provider: str | None) -> str:
         name = (provider or self._default_provider).strip().lower()
         if name in {"codex", "claude", "lite"}:
