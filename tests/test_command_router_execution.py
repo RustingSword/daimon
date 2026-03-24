@@ -4,7 +4,6 @@ import unittest
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from daimon.agent.provider import RuntimeStatusSnapshot
 from daimon.event_bus import Event
 from daimon.events import EXECUTION_REQUESTED, MAINTENANCE_REQUESTED
 from daimon.handlers.command_router import CommandRouter
@@ -82,15 +81,7 @@ class _FakeTaskStatusProvider:
             workers=[
                 WorkerSnapshot(name="interactive-worker", pending=1, active=[]),
             ],
-            runtimes=[
-                RuntimeStatusSnapshot(
-                    provider="claude",
-                    kind="warm_session",
-                    session_id="thread-123",
-                    state="idle",
-                    idle_seconds=12,
-                )
-            ],
+            runtimes=[],
         )
 
 
@@ -214,7 +205,7 @@ class CommandRouterExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.payload["provider"], "claude")
         self.assertTrue(any("会话压缩已进入队列" in text for _chat_id, text, _kwargs in messenger.messages))
 
-    async def test_cmd_tasks_shows_warm_sessions_in_separate_section(self) -> None:
+    async def test_cmd_tasks_shows_queue_status(self) -> None:
         messenger = _FakeMessenger()
         router = CommandRouter(
             messenger,
@@ -233,8 +224,6 @@ class CommandRouterExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(messenger.messages), 1)
         text = messenger.messages[0][1]
         self.assertIn("任务队列", text)
-        self.assertIn("Warm Sessions", text)
-        self.assertIn("thread-123", text)
         self.assertIn("总计：Pending 1 / Active 0", text)
 
 

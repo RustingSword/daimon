@@ -359,7 +359,8 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
-    async def test_warm_session_reuses_connected_client_for_interactive_follow_up(self) -> None:
+    async def test_warm_session_creates_fresh_client_each_time(self) -> None:
+        """warm_session=True no longer caches; each call creates a new client."""
         with tempfile.TemporaryDirectory() as tmpdir:
             provider = ClaudeAgentProvider(
                 AgentConfig(
@@ -367,58 +368,8 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
                     provider="claude",
                 )
             )
-            fake_client = _FakeSDKClientBatched(
+            fake_client_1 = _FakeSDKClient(
                 [
-                    [
-                        ResultMessage(
-                            subtype="success",
-                            duration_ms=1,
-                            duration_api_ms=1,
-                            is_error=False,
-                            num_turns=1,
-                            session_id="session_123",
-                            result="第一次完成",
-                        )
-                    ],
-                    [
-                        ResultMessage(
-                            subtype="success",
-                            duration_ms=1,
-                            duration_api_ms=1,
-                            is_error=False,
-                            num_turns=1,
-                            session_id="session_123",
-                            result="第二次完成",
-                        )
-                    ],
-                ]
-            )
-
-            with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client) as mocked_client:
-                first = await provider.run("first", warm_session=True)
-                second = await provider.run("second", session_id="session_123", warm_session=True)
-                self.assertEqual(mocked_client.call_count, 1)
-
-            self.assertEqual(first.response_text, "第一次完成")
-            self.assertEqual(second.response_text, "第二次完成")
-            self.assertEqual(fake_client.queries, [("first", "default"), ("second", "session_123")])
-            self.assertTrue(fake_client.connected)
-            self.assertFalse(fake_client.disconnected)
-            await provider.close()
-            self.assertTrue(fake_client.disconnected)
-
-    async def test_warm_session_idle_ttl_expires_cached_actor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            provider = ClaudeAgentProvider(
-                AgentConfig(
-                    workspace_dir=tmpdir,
-                    provider="claude",
-                )
-            )
-            provider._WARM_SESSION_IDLE_SECS = 0.01
-
-            fake_client_1 = _FakeSDKClientBatched(
-                [[
                     ResultMessage(
                         subtype="success",
                         duration_ms=1,
@@ -428,10 +379,10 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
                         session_id="session_123",
                         result="第一次完成",
                     )
-                ]]
+                ]
             )
-            fake_client_2 = _FakeSDKClientBatched(
-                [[
+            fake_client_2 = _FakeSDKClient(
+                [
                     ResultMessage(
                         subtype="success",
                         duration_ms=1,
@@ -441,21 +392,20 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
                         session_id="session_123",
                         result="第二次完成",
                     )
-                ]]
+                ]
             )
 
             with patch(
                 "daimon.agent.runtime.claude.ClaudeSDKClient",
                 side_effect=[fake_client_1, fake_client_2],
             ) as mocked_client:
-                await provider.run("first", warm_session=True)
-                await asyncio.sleep(0.05)
-                result = await provider.run("second", session_id="session_123", warm_session=True)
+                first = await provider.run("first", warm_session=True)
+                second = await provider.run("second", session_id="session_123", warm_session=True)
                 self.assertEqual(mocked_client.call_count, 2)
 
-            self.assertEqual(result.response_text, "第二次完成")
+            self.assertEqual(first.response_text, "第一次完成")
+            self.assertEqual(second.response_text, "第二次完成")
             self.assertTrue(fake_client_1.disconnected)
-            await provider.close()
             self.assertTrue(fake_client_2.disconnected)
 
     async def test_cold_run_does_not_reuse_client_even_for_same_session(self) -> None:
@@ -504,6 +454,61 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.response_text, "第二次完成")
             self.assertTrue(fake_client_1.disconnected)
             self.assertTrue(fake_client_2.disconnected)
+
+
+class ClaudeProviderCleanupTest(unittest.IsolatedAsyncioTestCase):
+    async def test_connect_failure_still_disconnects_client(self) -> None:
+        """If connect() raises after subprocess starts, close() must still disconnect."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+
+            fake_client = _FakeSDKClient([])
+            fake_client.connect = AsyncMock(side_effect=RuntimeError("initialize timeout"))
+
+            with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client):
+                result = await provider.run("test prompt")
+
+            self.assertIn("Error", result.response_text)
+            self.assertTrue(fake_client.disconnected)
+
+    async def test_close_does_not_hang_when_disconnect_is_slow(self) -> None:
+        """close() should not block forever if client.disconnect() hangs."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+
+            async def slow_disconnect():
+                await asyncio.sleep(999)
+
+            fake_client = _FakeSDKClient(
+                [
+                    ResultMessage(
+                        subtype="success",
+                        duration_ms=1,
+                        duration_api_ms=1,
+                        is_error=False,
+                        num_turns=1,
+                        session_id="session_123",
+                        result="完成",
+                    )
+                ]
+            )
+            fake_client.disconnect = slow_disconnect
+
+            with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client):
+                await provider.run("test prompt")
+
+            # close() should complete within a reasonable time, not hang forever
+            await asyncio.wait_for(provider.close(), timeout=5.0)
 
 
 if __name__ == "__main__":

@@ -62,9 +62,9 @@ class ClaudeConversation:
             self._adapter.compact_for_log(self._adapter.extract_user_message_for_log(prompt)),
         )
 
-        client = await self._ensure_client()
-
         try:
+            client = await self._ensure_client()
+
             query_session_id = self._session_id or "default"
             await client.query(prompt, session_id=query_session_id)
 
@@ -136,8 +136,9 @@ class ClaudeConversation:
 
                 if should_break:
                     reusable = False
-                    with suppress(Exception):
-                        await client.interrupt()
+                    if self._client:
+                        with suppress(Exception):
+                            await self._client.interrupt()
                     break
 
                 for codex_event in self._adapter.convert_to_codex_events(message):
@@ -163,8 +164,9 @@ class ClaudeConversation:
 
         except asyncio.CancelledError:
             reusable = False
-            with suppress(Exception):
-                await client.interrupt()
+            if self._client:
+                with suppress(Exception):
+                    await self._client.interrupt()
             raise
         except Exception as error:
             reusable = False
@@ -197,7 +199,7 @@ class ClaudeConversation:
         if client is None:
             return
         with suppress(BaseException):
-            await asyncio.shield(client.disconnect())
+            await asyncio.wait_for(asyncio.shield(client.disconnect()), timeout=10.0)
 
     async def _ensure_client(self) -> ClaudeSDKClient:
         if self._client is not None:
@@ -217,8 +219,8 @@ class ClaudeConversation:
             setting_sources=["user", "project"],
         )
         client = ClaudeSDKClient(options)
+        self._client = client  # Store before connect so close() can clean up on failure
         await client.connect()
-        self._client = client
         return client
 
     async def _emit_progress_event(
