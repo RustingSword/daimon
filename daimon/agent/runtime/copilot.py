@@ -270,6 +270,7 @@ def _translate_event(
         return translated
 
     if event_type == "assistant.reasoning":
+        # 旧格式：完整 reasoning 内容
         content = data.get("content", "")
         if content:
             translated.append({
@@ -278,10 +279,21 @@ def _translate_event(
             })
         return translated
 
+    if event_type == "assistant.reasoning_delta":
+        # 新格式：reasoning 增量内容
+        delta = data.get("deltaContent", "")
+        if delta:
+            translated.append({
+                "type": "item.completed",
+                "item": {"type": "reasoning", "text": delta},
+            })
+        return translated
+
     if event_type == "assistant.message":
         content = data.get("content", "")
         tool_requests = data.get("toolRequests") or []
 
+        # 处理工具调用请求
         for tool_req in tool_requests:
             name = tool_req.get("name", "")
             args = tool_req.get("arguments") or {}
@@ -297,14 +309,52 @@ def _translate_event(
                     },
                 })
 
-        if content and not tool_requests:
+        # 处理内容响应：即使有 toolRequests，也应输出最终的 content
+        # Copilot 的 assistant.message 可能同时包含 toolRequests 和 content
+        if content:
             response_text_holder[0] = content
             translated.append({
                 "type": "item.completed",
                 "item": {"type": "agent_message", "text": content},
             })
-            translated.append({"type": "response.output_text.done", "text": content})
+            # 检查是否是最终回复（有 toolRequests 列表说明是中间过程，content 是最终回复）
+            if not tool_requests:
+                translated.append({"type": "response.output_text.done", "text": content})
 
+        return translated
+
+    if event_type == "tool.execution_start":
+        # 工具开始执行
+        tool_name = data.get("toolName", "")
+        tool_call_id = data.get("toolCallId", "")
+        if tool_name:
+            translated.append({
+                "type": "item.completed",
+                "item": {
+                    "type": "tool_use",
+                    "name": tool_name,
+                    "input": data.get("arguments", {}),
+                    "intention": f"executing: {tool_name}",
+                },
+            })
+        return translated
+
+    if event_type == "tool.execution_complete":
+        # 工具执行完成
+        tool_name = data.get("toolName", "")
+        success = data.get("success", True)
+        result = data.get("result", {})
+        if success and result:
+            result_content = result.get("content", "")
+            if result_content:
+                translated.append({
+                    "type": "item.completed",
+                    "item": {
+                        "type": "tool_result",
+                        "name": tool_name,
+                        "output": result_content,
+                    },
+                })
         return translated
 
     if event_type == "result":
