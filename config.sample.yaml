@@ -3,13 +3,18 @@ telegram:
   media_dir: "~/.daimon/telegram_media"
   bundle_wait_seconds: 10
 
-# Agent 配置（支持 codex、claude 或 lite）
+# Agent 配置（支持 codex、claude、lite 或 copilot）
 agent:
   workspace_dir: "./workspace"
-  provider: "codex"  # "codex"、"claude" 或 "lite"
+  provider: "codex"  # "codex"、"claude"、"lite" 或 "copilot"
 
   # Codex 配置
   codex_exec_path: "codex"
+
+  # Copilot CLI 配置（仅当 provider 为 "copilot" 时使用）
+  # copilot_exec_path: "copilot"          # Copilot CLI 可执行路径
+  # copilot_model: "claude-sonnet-4.6"    # 默认模型
+  # copilot_effort: "high"                # 推理强度：low / medium / high / xhigh
 
   # Claude Agent SDK 配置（仅当 provider 为 "claude" 时使用）
   # claude_api_key: "ANTHROPIC_API_KEY"

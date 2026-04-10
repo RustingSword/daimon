@@ -61,6 +61,9 @@ class AgentConfig:
     codex_exec_path: str = "codex"
     claude_model: str = "claude-sonnet-4-5-20250929"
     claude_fallback_model: str = "claude-sonnet-4-5-20250929"
+    copilot_exec_path: str = "copilot"
+    copilot_model: str = "claude-sonnet-4.6"
+    copilot_effort: str = "high"
     lite: LiteAgentConfig = field(default_factory=LiteAgentConfig)
     timeout_seconds: int = 120
     max_retries: int = 2

@@ -92,6 +92,7 @@ class CommandRouter:
             "new": self._cmd_new,
             "claude": self._cmd_claude,
             "codex": self._cmd_codex,
+            "copilot": self._cmd_copilot,
             "compact": self._cmd_compact,
             "resume": self._cmd_resume,
             "verbosity": self._cmd_verbosity,
@@ -126,9 +127,10 @@ class CommandRouter:
                     "- `/help` - 显示帮助",
                     "- `/restart` - 重启 Daimon 服务（执行 `./scripts/run.sh restart`）",
                     "- `/switch [init|list|current|<provider>]` - 切换 Claude Code provider",
-                    "- `/new [-b codex|claude|lite] [任务]` - 新建会话（可指定后端）",
+                    "- `/new [-b codex|claude|lite|copilot] [任务]` - 新建会话（可指定后端）",
                     "- `/claude [任务]` - 新建 Claude 会话（等价于 `/new -b claude`）",
                     "- `/codex [任务]` - 新建 Codex 会话（等价于 `/new -b codex`）",
+                    "- `/copilot [任务]` - 新建 Copilot 会话（等价于 `/new -b copilot`）",
                     "- `/compact` - 压缩对话历史并重置",
                     "- `/resume <id>` - 恢复历史会话（不带 id 会列出最近会话）",
                     "- `/verbosity <full|normal|compact|result|reset>` - 控制输出详细程度",
@@ -157,7 +159,8 @@ class CommandRouter:
             except ValueError:
                 await self._messenger.send_markdown(
                     chat_id,
-                    "后端无效，仅支持 `codex`、`claude` 或 `lite`。" "\n用法：`/new [-b codex|claude|lite] [任务]`",
+                    "后端无效，仅支持 `codex`、`claude`、`lite` 或 `copilot`。"
+                    "\n用法：`/new [-b codex|claude|lite|copilot] [任务]`",
                 )
                 return
 
@@ -211,6 +214,10 @@ class CommandRouter:
     async def _cmd_codex(self, chat_id: str, args: list[str]) -> None:
         """快捷命令：等价于 /new -b codex [任务]"""
         await self._cmd_new(chat_id, ["-b", "codex"] + args)
+
+    async def _cmd_copilot(self, chat_id: str, args: list[str]) -> None:
+        """快捷命令：等价于 /new -b copilot [任务]"""
+        await self._cmd_new(chat_id, ["-b", "copilot"] + args)
 
     async def _cmd_compact(self, chat_id: str, args: list[str]) -> None:
         session = await self._storage.get_session(chat_id)

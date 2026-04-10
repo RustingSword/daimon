@@ -7,6 +7,7 @@ from loguru import logger
 
 from daimon.agent import AgentManager
 from daimon.agent.codex_provider import CodexProcessError, CodexTimeoutError
+from daimon.agent.copilot_provider import CopilotProcessError, CopilotTimeoutError
 from daimon.agent.session import SessionCorruptedError
 from daimon.handlers.progress import CodexProgressHandler
 from daimon.messaging.messenger import Messenger
@@ -297,7 +298,29 @@ class AgentExecutionRunner:
                     thread_id=session_record.thread_id if session_record else request.response_thread_id,
                 )
                 return False
+            except CopilotTimeoutError:
+                logger.warning("Agent execution timed out provider={} chat_id={}", run_provider, request.chat_id)
+                session_record = bridge.session_record
+                await self._messenger.send_markdown(
+                    request.chat_id,
+                    request.timeout_message,
+                    with_session_prefix=bool(session_record),
+                    session_id=session_record.session_id if session_record else request.response_session_id,
+                    thread_id=session_record.thread_id if session_record else request.response_thread_id,
+                )
+                return False
             except CodexProcessError as exc:
+                logger.exception("Agent execution failed provider={} chat_id={}", run_provider, request.chat_id)
+                session_record = bridge.session_record
+                await self._messenger.send_markdown(
+                    request.chat_id,
+                    f"{request.failure_message_prefix}{exc}",
+                    with_session_prefix=bool(session_record),
+                    session_id=session_record.session_id if session_record else request.response_session_id,
+                    thread_id=session_record.thread_id if session_record else request.response_thread_id,
+                )
+                return False
+            except CopilotProcessError as exc:
                 logger.exception("Agent execution failed provider={} chat_id={}", run_provider, request.chat_id)
                 session_record = bridge.session_record
                 await self._messenger.send_markdown(

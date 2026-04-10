@@ -46,6 +46,7 @@ COMMAND_SPECS = (
     ("new", "新建会话"),
     ("claude", "新建 Claude 会话"),
     ("codex", "新建 Codex 会话"),
+    ("copilot", "新建 Copilot 会话"),
     ("compact", "压缩对话历史"),
     ("resume", "恢复历史会话"),
     ("verbosity", "设置输出详细程度"),

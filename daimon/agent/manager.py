@@ -30,7 +30,7 @@ class AgentManager:
 
     def resolve_provider(self, provider: str | None) -> str:
         name = (provider or self._default_provider).strip().lower()
-        if name in {"codex", "claude", "lite"}:
+        if name in {"codex", "claude", "lite", "copilot"}:
             return name
         raise ValueError(f"Unknown agent provider: {provider}")
 
@@ -67,6 +67,12 @@ class AgentManager:
             from daimon.agent.lite_provider import LiteAgentProvider
 
             return LiteAgentProvider(self._config, memory=self._memory)
+
+        if provider == "copilot":
+            logger.debug("Using Copilot CLI Provider")
+            from daimon.agent.copilot_provider import CopilotProvider
+
+            return CopilotProvider(self._config)
 
         raise ValueError(f"Unknown agent provider: {provider}")
 
