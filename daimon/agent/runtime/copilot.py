@@ -280,13 +280,7 @@ def _translate_event(
         return translated
 
     if event_type == "assistant.reasoning_delta":
-        # 新格式：reasoning 增量内容
-        delta = data.get("deltaContent", "")
-        if delta:
-            translated.append({
-                "type": "item.completed",
-                "item": {"type": "reasoning", "text": delta},
-            })
+        # 忽略 reasoning 增量消息，只等待最终的 assistant.reasoning 完整消息
         return translated
 
     if event_type == "assistant.message":
