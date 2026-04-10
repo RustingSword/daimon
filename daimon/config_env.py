@@ -29,9 +29,6 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
     agent_workspace = os.getenv("AGENT_WORKSPACE_DIR")
     if agent_workspace:
         config.agent.workspace_dir = agent_workspace
-    agent_provider = os.getenv("AGENT_PROVIDER")
-    if agent_provider:
-        config.agent.provider = agent_provider
     codex_exec = os.getenv("CODEX_EXEC_PATH")
     if codex_exec:
         config.agent.codex_exec_path = codex_exec
