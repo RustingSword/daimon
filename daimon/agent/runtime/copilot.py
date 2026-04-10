@@ -84,6 +84,19 @@ class CopilotRuntime:
         response_text_holder: list[str] = [""]
         stderr_lines: list[str] = []
 
+        hook_context = HookContext(
+            provider="copilot",
+            current_prompt=prompt,
+            session_id=session_id,
+            attempt=attempt,
+        )
+
+        # 任务开始时发送 thread.started 事件，让 daimon 创建会话记录
+        initial_thread_id = session_id or "copilot-pending"
+        if progress_callback:
+            initial_event = {"type": "thread.started", "thread_id": initial_thread_id}
+            await progress_callback(initial_event)
+
         stdout_task = asyncio.create_task(
             self._read_stdout(
                 proc.stdout,
@@ -91,13 +104,9 @@ class CopilotRuntime:
                 session_id_holder,
                 response_text_holder,
                 progress_callback,
+                initial_thread_id,
                 hooks=hooks,
-                hook_context=HookContext(
-                    provider="copilot",
-                    current_prompt=prompt,
-                    session_id=session_id,
-                    attempt=attempt,
-                ),
+                hook_context=hook_context,
             )
         )
         stderr_task = asyncio.create_task(self._read_stderr(proc.stderr, stderr_lines))
@@ -137,6 +146,7 @@ class CopilotRuntime:
         session_id_holder: list[str | None],
         response_text_holder: list[str],
         progress_callback: ProgressCallback | None,
+        initial_thread_id: str | None = None,
         *,
         hooks: list[ProviderHook],
         hook_context: HookContext | None,
@@ -172,6 +182,7 @@ class CopilotRuntime:
                 session_id_holder,
                 response_text_holder,
                 progress_callback,
+                initial_thread_id,
                 hooks=hooks,
                 hook_context=hook_context,
             )
@@ -183,6 +194,7 @@ class CopilotRuntime:
         session_id_holder: list[str | None],
         response_text_holder: list[str],
         progress_callback: ProgressCallback | None,
+        initial_thread_id: str | None = None,
         *,
         hooks: list[ProviderHook],
         hook_context: HookContext | None,
@@ -196,7 +208,7 @@ class CopilotRuntime:
         raw_events.append(event)
 
         translated = list(
-            _translate_event(event, session_id_holder, response_text_holder)
+            _translate_event(event, session_id_holder, response_text_holder, initial_thread_id)
         )
 
         for codex_event in translated:
@@ -257,6 +269,7 @@ def _translate_event(
     event: dict[str, Any],
     session_id_holder: list[str | None],
     response_text_holder: list[str],
+    initial_thread_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Translate a raw copilot event to zero or more codex-compatible events."""
     event_type = event.get("type")
@@ -355,10 +368,19 @@ def _translate_event(
         copilot_session_id = event.get("sessionId")
         if copilot_session_id:
             session_id_holder[0] = str(copilot_session_id)
-            translated.append({
-                "type": "thread.started",
-                "thread_id": str(copilot_session_id),
-            })
+            # 如果之前发送了临时 thread_id，用 thread.updated 更新
+            if initial_thread_id and initial_thread_id != str(copilot_session_id):
+                translated.append({
+                    "type": "thread.updated",
+                    "old_thread_id": initial_thread_id,
+                    "new_thread_id": str(copilot_session_id),
+                })
+            else:
+                # 没有临时 thread_id，直接发送 thread.started
+                translated.append({
+                    "type": "thread.started",
+                    "thread_id": str(copilot_session_id),
+                })
         return translated
 
     return translated
