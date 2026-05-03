@@ -16,6 +16,7 @@ class SessionSummarizer:
         self._api_key = api_key or os.getenv("LITE_AGENT_API_KEY", "")
         self._base_url = (base_url or os.getenv("LITE_AGENT_BASE_URL", "https://api.openai.com")).rstrip("/")
         self._timeout = 10.0
+        self._max_retries = 1
 
     async def generate_summary(self, prompt: str) -> Optional[str]:
         """
@@ -30,12 +31,20 @@ class SessionSummarizer:
         if not prompt or not prompt.strip():
             return None
 
-        try:
-            summary = await self._call_llm(prompt)
-            return summary
-        except Exception as exc:
-            logger.warning("Failed to generate session summary: {}", exc)
-            return None
+        last_exc = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                summary = await self._call_llm(prompt)
+                return summary
+            except Exception as exc:
+                last_exc = exc
+                if attempt < self._max_retries:
+                    await asyncio.sleep(2.0)  # 重试间隔
+                    continue
+                exc_info = str(exc) or type(exc).__name__
+                logger.warning("Failed to generate session summary (after {} attempts): {}", attempt + 1, exc_info)
+
+        return None
 
     async def _call_llm(self, prompt: str) -> str:
         """调用 LLM API 生成摘要"""
