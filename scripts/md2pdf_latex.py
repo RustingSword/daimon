@@ -351,7 +351,7 @@ def preprocess_markdown(content):
             def _insert_zwsp(m):
                 code = m.group(1)
                 # 在常见分隔符后插入零宽空格 U+200B
-                result = re.sub(r'([/._\-:=])', r'\1\u200b', code)
+                result = re.sub(r'([/._\-:=])', lambda sep: sep.group(1) + "\u200b", code)
                 return f'`{result}`'
             line = re.sub(r'`([^`]+)`', _insert_zwsp, line)
 
