@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
-from claude_agent_sdk.types import AssistantMessage, ResultMessage
+from claude_agent_sdk.types import AssistantMessage, ResultMessage, ToolUseBlock
 from loguru import logger
 
 from daimon.agent.claude_adapter import ClaudeCodexEventAdapter
@@ -17,6 +17,7 @@ from daimon.agent.runtime import HookContext, ProviderHook
 from daimon.config import AgentConfig
 
 HookFactory = Callable[[], ProviderHook]
+FINAL_ASSISTANT_RESULT_GRACE_SECONDS = 15.0
 
 
 class ClaudeConversation:
@@ -79,7 +80,28 @@ class ClaudeConversation:
             if hooks:
                 active_hooks.extend(hooks)
 
-            async for message in client.receive_messages():
+            message_iter = client.receive_messages().__aiter__()
+            waiting_for_result_after_final_assistant = False
+            while True:
+                try:
+                    if waiting_for_result_after_final_assistant:
+                        message = await asyncio.wait_for(
+                            message_iter.__anext__(),
+                            timeout=FINAL_ASSISTANT_RESULT_GRACE_SECONDS,
+                        )
+                    else:
+                        message = await message_iter.__anext__()
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "ClaudeAgent: no ResultMessage after final assistant message; "
+                        "treating assistant text as complete session_id={}",
+                        actual_session_id or self._session_id or self._resume_session,
+                    )
+                    break
+
+                waiting_for_result_after_final_assistant = False
                 message_session_id = self._adapter.extract_session_id(message)
                 if message_session_id and not session_started:
                     actual_session_id = message_session_id
@@ -150,6 +172,8 @@ class ClaudeConversation:
                     assistant_text = self._adapter.assistant_text(message)
                     if assistant_text:
                         assistant_text_parts.append(assistant_text)
+                    if self._is_final_assistant_candidate(message):
+                        waiting_for_result_after_final_assistant = True
                 else:
                     message_dict = self._adapter.message_to_dict(message)
                     if message_dict.get("type") == "text":
@@ -192,6 +216,11 @@ class ClaudeConversation:
             ),
             reusable,
         )
+
+    def _is_final_assistant_candidate(self, message: AssistantMessage) -> bool:
+        has_text = bool(self._adapter.assistant_text(message).strip())
+        has_tool_use = any(isinstance(block, ToolUseBlock) for block in message.content)
+        return has_text and not has_tool_use
 
     async def close(self) -> None:
         client = self._client

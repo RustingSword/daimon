@@ -189,6 +189,32 @@ class _FakeSDKClientBatched:
         self.disconnected = True
 
 
+class _FakeSDKClientHangingAfterMessages:
+    """Fake ClaudeSDKClient that yields messages and then hangs without ResultMessage."""
+
+    def __init__(self, messages: list[object]) -> None:
+        self._messages = list(messages)
+        self.connected = False
+        self.disconnected = False
+
+    async def connect(self, prompt=None) -> None:
+        self.connected = True
+
+    async def receive_messages(self):
+        for msg in self._messages:
+            yield msg
+        await asyncio.Event().wait()
+
+    async def query(self, prompt: str, session_id: str = "default") -> None:
+        return None
+
+    async def interrupt(self) -> None:
+        return None
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+
 class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
     async def test_run_emits_reasoning_progress_and_uses_result_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -281,6 +307,30 @@ class ClaudeProviderRunTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.response_text, "最终答案")
             self.assertIsNone(result.session_id)
             self.assertFalse(any(event.get("type") == "thread.started" for event in progress_events))
+
+    async def test_run_completes_when_final_assistant_text_is_not_followed_by_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            provider = ClaudeAgentProvider(
+                AgentConfig(
+                    workspace_dir=tmpdir,
+                    provider="claude",
+                )
+            )
+
+            messages = [
+                SystemMessage(subtype="init", data={"type": "system", "subtype": "init", "session_id": "session_123"}),
+                AssistantMessage(content=[TextBlock(text="最终文本")], model="claude-test"),
+            ]
+            fake_client = _FakeSDKClientHangingAfterMessages(messages)
+
+            with patch("daimon.agent.runtime.claude.FINAL_ASSISTANT_RESULT_GRACE_SECONDS", 0.01):
+                with patch("daimon.agent.runtime.claude.ClaudeSDKClient", return_value=fake_client):
+                    result = await asyncio.wait_for(provider.run("test prompt"), timeout=1.0)
+
+            self.assertEqual(result.response_text, "最终文本")
+            self.assertEqual(result.session_id, "session_123")
+            self.assertTrue(fake_client.connected)
+            self.assertTrue(fake_client.disconnected)
 
     async def test_run_detects_tool_parameter_loop_and_steers(self) -> None:
         """Tool parameter loop hook now injects steer via client.query() instead of restarting."""
